@@ -15,6 +15,7 @@ class Item:
         self.rotation_type = 0
         self.position = START_POSITION
         self.number_of_decimals = DEFAULT_NUMBER_OF_DECIMALS
+        self.allowed_rotations = RotationType.ALL
 
     def format_numbers(self, number_of_decimals):
         self.width = set_to_decimal(self.width, number_of_decimals)
@@ -95,7 +96,7 @@ class Bin:
         valid_item_position = item.position
         item.position = pivot
 
-        for i in range(0, len(RotationType.ALL)):
+        for i in item.allowed_rotations:
             item.rotation_type = i
             dimension = item.get_dimension()
             if (
@@ -140,7 +141,8 @@ class Packer:
     def add_bin(self, bin):
         return self.bins.append(bin)
 
-    def add_item(self, item):
+    def add_item(self, item, allowed_rotations):
+        item.allowed_rotations = allowed_rotations
         self.total_items = len(self.items) + 1
 
         return self.items.append(item)
