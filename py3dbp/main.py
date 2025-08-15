@@ -141,8 +141,7 @@ class Packer:
     def add_bin(self, bin):
         return self.bins.append(bin)
 
-    def add_item(self, item, allowed_rotations):
-        item.allowed_rotations = allowed_rotations
+    def add_item(self, item):
         self.total_items = len(self.items) + 1
 
         return self.items.append(item)
