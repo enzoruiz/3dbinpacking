@@ -9,7 +9,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Automated tests, linting and releases.
 
 ### Changed
-- Python 3.10 or newer is required. Older versions keep installing 1.1.2.
+- Python 3.15 or newer is required. Older versions keep installing 1.1.2.
 - Packaging moved from `setup.py` to `pyproject.toml`.
 
 ## 1.1.2 - 2020-07-04

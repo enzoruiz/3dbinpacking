@@ -7,7 +7,7 @@ if TYPE_CHECKING:
     from .main import Item
 
 
-def rect_intersect(item1: "Item", item2: "Item", x: int, y: int) -> bool:
+def rect_intersect(item1: Item, item2: Item, x: int, y: int) -> bool:
     d1 = item1.get_dimension()
     d2 = item2.get_dimension()
 
@@ -22,7 +22,7 @@ def rect_intersect(item1: "Item", item2: "Item", x: int, y: int) -> bool:
     return bool(ix < (d1[x] + d2[x]) / 2 and iy < (d1[y] + d2[y]) / 2)
 
 
-def intersect(item1: "Item", item2: "Item") -> bool:
+def intersect(item1: Item, item2: Item) -> bool:
     return (
         rect_intersect(item1, item2, Axis.WIDTH, Axis.HEIGHT)
         and rect_intersect(item1, item2, Axis.HEIGHT, Axis.DEPTH)

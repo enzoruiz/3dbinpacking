@@ -7,7 +7,7 @@ name = "py3dbp"
 version = "1.2.0.dev0"
 description = "3D Bin Packing"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.15"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Enzo Ruiz Pelaez", email = "enzo.rp.90@gmail.com" }]
@@ -17,11 +17,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering",
     "Typing :: Typed",
@@ -47,7 +42,7 @@ addopts = ["--strict-config", "--strict-markers", "-ra"]
 testpaths = ["tests"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py315"
 
 [tool.ruff.lint]
 select = ["B", "E", "F", "I", "UP", "W"]
@@ -55,5 +50,5 @@ ignore = ["UP031"] # string() builds its public output with % formatting
 
 [tool.mypy]
 files = ["py3dbp"]
-python_version = "3.10"
+python_version = "3.15"
 strict = true
