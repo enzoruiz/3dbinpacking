@@ -2,7 +2,7 @@
 
 A short summary of what each version brings. Newest first.
 
-## 1.3.0 (not released yet)
+## 1.3.0 (2026-12-28)
 
 More control over how items are packed, and easier results.
 
