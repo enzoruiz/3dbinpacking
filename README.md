@@ -41,6 +41,19 @@ packer.add_item(my_item)    # ADDING ITEMS TO PACKER
 packer.pack()               # PACKING - by default (bigger_first=False, distribute_items=False, number_of_decimals=3)
 ```
 
+Choose which rotations an item can use. `RotationType.UPRIGHT` lets it turn around but not tip over: its height stays vertical.
+```
+from py3dbp import Item, RotationType
+
+Item(name, width, height, depth, weight, allowed_rotations=RotationType.UPRIGHT)
+Item(name, width, height, depth, weight, allowed_rotations=[RotationType.RT_WHD])   # NO ROTATION
+```
+
+Choose what goes first, for bins and items separately: `"smaller_first"`, `"bigger_first"` or `"unchanged"` (keep the order of the list).
+```
+packer.pack(bin_order="smaller_first", item_order="bigger_first")
+```
+
 After packing:
 ```
 packer.bins                 # GET ALL BINS OF PACKER
