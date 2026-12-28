@@ -2,7 +2,7 @@
 
 ## Set up
 
-You need Python 3.15 or newer and pip 25.1 or newer.
+You need Python 3.11 or newer and pip 25.1 or newer.
 
 ```
 python -m venv .venv

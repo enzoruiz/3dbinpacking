@@ -22,7 +22,7 @@
 pip install py3dbp
 ```
 
-The next release requires Python 3.15 or newer.
+The next release requires Python 3.11 or newer.
 
 ## Basic Explanation
 
