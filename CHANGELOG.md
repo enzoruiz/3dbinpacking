@@ -2,7 +2,7 @@
 
 A short summary of what each version brings. Newest first.
 
-## 1.2.0 (not released yet)
+## 1.2.0 (2026-12-28)
 
 More reliable results, and faster.
 

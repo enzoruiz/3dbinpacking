@@ -22,7 +22,7 @@
 pip install py3dbp
 ```
 
-The next release requires Python 3.11 or newer.
+Requires Python 3.11 or newer.
 
 ## Basic Explanation
 
@@ -107,7 +107,7 @@ for b in packer.bins:
 - The packing is a fast approximation, not the optimal one. `bigger_first=True` usually fills bins better.
 
 ## Latest Stable Version
-    py3dbp==1.1.2
+    py3dbp==1.2.0
 
 ## Versioning
 - **1.x**
