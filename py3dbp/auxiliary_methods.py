@@ -40,17 +40,24 @@ def set_to_decimal(
     return Decimal(value).quantize(exponent)
 
 
+def to_decimal(value: int | float | str | Decimal) -> Decimal:
+    """Convert without the noise of floats (1.1 is really 1.100000000000000088...).
+
+    Only the 15 reliable digits of a float are used.
+    """
+    if isinstance(value, float):
+        value = format(value, ".15g")
+
+    return Decimal(value)
+
+
 def round_input(
     value: int | float | str | Decimal, number_of_decimals: int, rounding: str
 ) -> Decimal:
     """Round a size or weight given by the caller in one direction.
 
-    Floats carry noise (1.1 is really 1.100000000000000088...), which would round a
-    clean value up or down a whole step, so only their 15 reliable digits are used.
+    The noise of a float would round a clean value a whole step, so it goes first.
     """
-    if isinstance(value, float):
-        value = format(value, ".15g")
-
-    return Decimal(value).quantize(
+    return to_decimal(value).quantize(
         get_limit_number_of_decimals(number_of_decimals), rounding=rounding
     )

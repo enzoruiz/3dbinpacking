@@ -4,10 +4,14 @@ A short summary of what each version brings. Newest first.
 
 ## 1.3.0 (not released yet)
 
-More control over how items are packed.
+More control over how items are packed, and easier results.
 
 - **New:** choose which rotations each item can use, for example to keep it upright (#26).
 - **New:** choose the order of bins and items separately (#18).
+- **New:** see how full each bin is with `get_volume_usage()`.
+- **New:** take an item out of a bin with `remove_item()`, or empty it with `clear()` (#27).
+- **New:** export the result with `to_dict()`, ready for JSON.
+- **Fixed:** `packer.unfit_items` was always empty. It now lists the items that did not fit in any bin.
 
 ## 1.2.0 (2026-12-28)
 

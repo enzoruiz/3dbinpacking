@@ -59,13 +59,30 @@ After packing:
 packer.bins                 # GET ALL BINS OF PACKER
 my_bin.items                # GET ALL FITTED ITEMS IN EACH BIN
 my_bin.unfitted_items       # GET ALL UNFITTED ITEMS IN EACH BIN
+packer.unfit_items          # GET ALL ITEMS THAT DID NOT FIT IN ANY BIN
+
+my_bin.get_volume_usage()   # USED PART OF THE BIN, FROM 0.0 TO 1.0
+my_bin.get_used_volume()    # VOLUME OF ITS ITEMS
+my_bin.get_total_weight()   # WEIGHT OF ITS ITEMS
+
+packer.to_dict()            # THE WHOLE RESULT, READY FOR json.dumps() - also my_bin.to_dict() and my_item.to_dict()
 ```
 
 Read positions and rotations from `my_bin.items`. With `distribute_items=False`, each bin has its own copies of the items, and only the last bin in `packer.bins` holds the objects you added.
 
-With `distribute_items=True`, `packer.items` keeps the items that did not fit in any bin.
+With `distribute_items=True`, `packer.items` also keeps only the items that did not fit in any bin.
 
 Calling `pack()` again empties the bins and packs their items again. Items that `pack()` did not place, such as those you put in a bin with `my_bin.put_item(item, position)`, stay in place.
+
+
+To change a result by hand:
+```
+my_bin.remove_item(my_item)     # TAKE OUT ONE ITEM OF my_bin.items
+my_bin.clear()                  # EMPTY THE BIN
+my_bin.put_item(my_item, [0, 0, 0])     # ADD AN ITEM AT A POSITION - returns False if it does not fit
+```
+
+The other items do not move. These changes last until the next `pack()`, which starts over with the items it had placed. With `distribute_items=True`, items that you take out are not packed again.
 
 
 ## Usage
