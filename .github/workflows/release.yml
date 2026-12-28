@@ -1,0 +1,33 @@
+name: Release
+
+# Publishes to PyPI with Trusted Publishing, so no token is stored.
+# PyPI must trust this repository, this file name and the "pypi" environment.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      # The exact files that CI built and tested in this run.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Check that the tag matches a releasable package version
+        run: |
+          case "$GITHUB_REF_NAME" in *dev*) echo "Refusing a dev version"; exit 1 ;; esac
+          test -f "dist/py3dbp-${GITHUB_REF_NAME#v}.tar.gz"
+          test -f "dist/py3dbp-${GITHUB_REF_NAME#v}-py3-none-any.whl"
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

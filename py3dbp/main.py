@@ -1,40 +1,55 @@
-from .constants import RotationType, Axis
+from decimal import Decimal
+from typing import Any
+
 from .auxiliary_methods import intersect, set_to_decimal
+from .constants import Axis, RotationType
 
 DEFAULT_NUMBER_OF_DECIMALS = 3
-START_POSITION = [0, 0, 0]
+START_POSITION: list[Any] = [0, 0, 0]
+
+# Sizes and weights hold the caller's value until format_numbers() turns them into
+# Decimal, so those attributes are typed as Any.
+Number = int | float | str | Decimal
 
 
 class Item:
-    def __init__(self, name, width, height, depth, weight):
+    def __init__(
+        self, name: str, width: Number, height: Number, depth: Number, weight: Number
+    ) -> None:
         self.name = name
-        self.width = width
-        self.height = height
-        self.depth = depth
-        self.weight = weight
+        self.width: Any = width
+        self.height: Any = height
+        self.depth: Any = depth
+        self.weight: Any = weight
         self.rotation_type = 0
-        self.position = START_POSITION
+        self.position: list[Any] = START_POSITION
         self.number_of_decimals = DEFAULT_NUMBER_OF_DECIMALS
 
-    def format_numbers(self, number_of_decimals):
+    def format_numbers(self, number_of_decimals: int) -> None:
         self.width = set_to_decimal(self.width, number_of_decimals)
         self.height = set_to_decimal(self.height, number_of_decimals)
         self.depth = set_to_decimal(self.depth, number_of_decimals)
         self.weight = set_to_decimal(self.weight, number_of_decimals)
         self.number_of_decimals = number_of_decimals
 
-    def string(self):
+    def string(self) -> str:
         return "%s(%sx%sx%s, weight: %s) pos(%s) rt(%s) vol(%s)" % (
-            self.name, self.width, self.height, self.depth, self.weight,
-            self.position, self.rotation_type, self.get_volume()
+            self.name,
+            self.width,
+            self.height,
+            self.depth,
+            self.weight,
+            self.position,
+            self.rotation_type,
+            self.get_volume(),
         )
 
-    def get_volume(self):
+    def get_volume(self) -> Decimal:
         return set_to_decimal(
             self.width * self.height * self.depth, self.number_of_decimals
         )
 
-    def get_dimension(self):
+    def get_dimension(self) -> list[Any]:
         if self.rotation_type == RotationType.RT_WHD:
             dimension = [self.width, self.height, self.depth]
         elif self.rotation_type == RotationType.RT_HWD:
@@ -54,35 +69,46 @@ class Item:
 
 
 class Bin:
-    def __init__(self, name, width, height, depth, max_weight):
+    def __init__(
+        self,
+        name: str,
+        width: Number,
+        height: Number,
+        depth: Number,
+        max_weight: Number,
+    ) -> None:
         self.name = name
-        self.width = width
-        self.height = height
-        self.depth = depth
-        self.max_weight = max_weight
-        self.items = []
-        self.unfitted_items = []
+        self.width: Any = width
+        self.height: Any = height
+        self.depth: Any = depth
+        self.max_weight: Any = max_weight
+        self.items: list[Item] = []
+        self.unfitted_items: list[Item] = []
         self.number_of_decimals = DEFAULT_NUMBER_OF_DECIMALS
 
-    def format_numbers(self, number_of_decimals):
+    def format_numbers(self, number_of_decimals: int) -> None:
         self.width = set_to_decimal(self.width, number_of_decimals)
         self.height = set_to_decimal(self.height, number_of_decimals)
         self.depth = set_to_decimal(self.depth, number_of_decimals)
         self.max_weight = set_to_decimal(self.max_weight, number_of_decimals)
         self.number_of_decimals = number_of_decimals
 
-    def string(self):
+    def string(self) -> str:
         return "%s(%sx%sx%s, max_weight:%s) vol(%s)" % (
-            self.name, self.width, self.height, self.depth, self.max_weight,
-            self.get_volume()
+            self.name,
+            self.width,
+            self.height,
+            self.depth,
+            self.max_weight,
+            self.get_volume(),
         )
 
-    def get_volume(self):
+    def get_volume(self) -> Decimal:
         return set_to_decimal(
             self.width * self.height * self.depth, self.number_of_decimals
         )
 
-    def get_total_weight(self):
+    def get_total_weight(self) -> Decimal:
         total_weight = 0
 
         for item in self.items:
@@ -90,7 +116,7 @@ class Bin:
 
         return set_to_decimal(total_weight, self.number_of_decimals)
 
-    def put_item(self, item, pivot):
+    def put_item(self, item: Item, pivot: list[Any]) -> bool:
         fit = False
         valid_item_position = item.position
         item.position = pivot
@@ -99,9 +125,9 @@ class Bin:
             item.rotation_type = i
             dimension = item.get_dimension()
             if (
-                self.width < pivot[0] + dimension[0] or
-                self.height < pivot[1] + dimension[1] or
-                self.depth < pivot[2] + dimension[2]
+                self.width < pivot[0] + dimension[0]
+                or self.height < pivot[1] + dimension[1]
+                or self.depth < pivot[2] + dimension[2]
             ):
                 continue
 
@@ -131,21 +157,21 @@ class Bin:
 
 
 class Packer:
-    def __init__(self):
-        self.bins = []
-        self.items = []
-        self.unfit_items = []
+    def __init__(self) -> None:
+        self.bins: list[Bin] = []
+        self.items: list[Item] = []
+        self.unfit_items: list[Item] = []
         self.total_items = 0
 
-    def add_bin(self, bin):
+    def add_bin(self, bin: Bin) -> None:
         return self.bins.append(bin)
 
-    def add_item(self, item):
+    def add_item(self, item: Item) -> None:
         self.total_items = len(self.items) + 1
 
         return self.items.append(item)
 
-    def pack_to_bin(self, bin, item):
+    def pack_to_bin(self, bin: Bin, item: Item) -> None:
         fitted = False
 
         if not bin.items:
@@ -163,23 +189,11 @@ class Packer:
                 pivot = [0, 0, 0]
                 w, h, d = ib.get_dimension()
                 if axis == Axis.WIDTH:
-                    pivot = [
-                        ib.position[0] + w,
-                        ib.position[1],
-                        ib.position[2]
-                    ]
+                    pivot = [ib.position[0] + w, ib.position[1], ib.position[2]]
                 elif axis == Axis.HEIGHT:
-                    pivot = [
-                        ib.position[0],
-                        ib.position[1] + h,
-                        ib.position[2]
-                    ]
+                    pivot = [ib.position[0], ib.position[1] + h, ib.position[2]]
                 elif axis == Axis.DEPTH:
-                    pivot = [
-                        ib.position[0],
-                        ib.position[1],
-                        ib.position[2] + d
-                    ]
+                    pivot = [ib.position[0], ib.position[1], ib.position[2] + d]
 
                 if bin.put_item(item, pivot):
                     fitted = True
@@ -191,21 +205,19 @@ class Packer:
             bin.unfitted_items.append(item)
 
     def pack(
-        self, bigger_first=False, distribute_items=False,
-        number_of_decimals=DEFAULT_NUMBER_OF_DECIMALS
-    ):
+        self,
+        bigger_first: bool = False,
+        distribute_items: bool = False,
+        number_of_decimals: int = DEFAULT_NUMBER_OF_DECIMALS,
+    ) -> None:
         for bin in self.bins:
             bin.format_numbers(number_of_decimals)
 
         for item in self.items:
             item.format_numbers(number_of_decimals)
 
-        self.bins.sort(
-            key=lambda bin: bin.get_volume(), reverse=bigger_first
-        )
-        self.items.sort(
-            key=lambda item: item.get_volume(), reverse=bigger_first
-        )
+        self.bins.sort(key=lambda bin: bin.get_volume(), reverse=bigger_first)
+        self.items.sort(key=lambda item: item.get_volume(), reverse=bigger_first)
 
         for bin in self.bins:
             for item in self.items:

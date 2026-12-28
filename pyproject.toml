@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "py3dbp"
+version = "1.2.0.dev0"
+description = "3D Bin Packing"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Enzo Ruiz Pelaez", email = "enzo.rp.90@gmail.com" }]
+keywords = ["3d-bin-packing", "bin-packing", "cartonization", "container-loading"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/enzoruiz/3dbinpacking"
+Issues = "https://github.com/enzoruiz/3dbinpacking/issues"
+Changelog = "https://github.com/enzoruiz/3dbinpacking/blob/master/CHANGELOG.md"
+
+[tool.setuptools]
+packages = ["py3dbp"]
+
+[tool.setuptools.package-data]
+py3dbp = ["py.typed"]
+
+[dependency-groups]
+dev = ["mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8"]
+release = ["build==1.6.1", "twine==7.0.0"]
+
+[tool.pytest.ini_options]
+addopts = ["--strict-config", "--strict-markers", "-ra"]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP", "W"]
+ignore = ["UP031"] # string() builds its public output with % formatting
+
+[tool.mypy]
+files = ["py3dbp"]
+python_version = "3.11"
+strict = true
