@@ -1,6 +1,7 @@
 name: Release
 
-# Publishes to PyPI with Trusted Publishing, so no token is stored.
+# Publishes to PyPI with Trusted Publishing, so no token is stored. Then it creates
+# the GitHub release with the summary of that version in CHANGELOG.md.
 # PyPI must trust this repository, this file name and the "pypi" environment.
 on:
   push:
@@ -13,8 +14,33 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  # Runs before publishing, so a version without a summary is never uploaded.
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the summary of this version from the changelog
+        run: |
+          # The empty strings force a text comparison: as numbers, 1.1 equals 1.10.
+          awk -v version="${GITHUB_REF_NAME#v}" '
+            /^## / { found = $2 "" == version "" && $3 ~ /^\([0-9-]+\)$/; next }
+            found
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "CHANGELOG.md needs a section like: ## ${GITHUB_REF_NAME#v} (YYYY-MM-DD)"
+            exit 1
+          fi
+          cat notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+
   publish:
-    needs: ci
+    needs: [ci, notes]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -31,3 +57,17 @@ jobs:
           test -f "dist/py3dbp-${GITHUB_REF_NAME#v}.tar.gz"
           test -f "dist/py3dbp-${GITHUB_REF_NAME#v}-py3-none-any.whl"
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
