@@ -30,7 +30,8 @@ and run `pre-commit install`. Commit with the virtual environment active.
 - Keep it to one change, with a test for the new behavior.
 - Check placements with `find_problems` from `tests/packing_checker.py`.
 - If users will notice the change, add one short, plain line to the top version in
-  `CHANGELOG.md`. Say what it means for them, not how it works.
+  `CHANGELOG.md`. Say what it means for them, not how it works. Do not wrap the
+  line: the text is reused in the GitHub release, which shows every line break.
 
 ## Release (maintainers)
 
@@ -40,7 +41,9 @@ and run `pre-commit install`. Commit with the virtual environment active.
 3. Push a tag with the same version, such as `v1.2.0`.
 
 The release workflow runs CI, checks that the tag matches the version and
-publishes to PyPI. It rejects development versions such as `1.2.0.dev0`.
+publishes to PyPI. Then it creates the GitHub release with the changelog section of
+that version. It rejects development versions such as `1.2.0.dev0`, and versions
+without a dated section in the changelog.
 
 It needs a one-time setup before the first tag:
 

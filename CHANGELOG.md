@@ -7,8 +7,7 @@ A short summary of what each version brings. Newest first.
 More reliable results, and faster.
 
 - **Fixed:** item positions are now correct when you use several bins (#25).
-- **Fixed:** you can call `pack()` again or reuse bins without leftovers from the
-  previous run (#33).
+- **Fixed:** you can call `pack()` again or reuse bins without leftovers from the previous run (#33).
 - **Fixed:** items larger than the bin are no longer accepted because of rounding.
 - **Better:** all rotations are tried, so more items can fit.
 - **New:** type hints.
@@ -16,10 +15,8 @@ More reliable results, and faster.
 Before you update:
 
 - Python 3.11 or newer is required.
-- If your sizes have more than 3 decimals, raise `number_of_decimals`. Otherwise fewer
-  items may fit than before.
-- Create one `Item` per unit. With `distribute_items=True`, the same object added
-  several times is now placed only once.
+- If your sizes have more than 3 decimals, raise `number_of_decimals`. Otherwise fewer items may fit than before.
+- Create one `Item` per unit. With `distribute_items=True`, the same object added several times is now placed only once.
 
 ## 1.1.2 (2020-07-04)
 
