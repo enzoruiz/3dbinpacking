@@ -40,6 +40,7 @@ py3dbp = ["py.typed"]
 
 [dependency-groups]
 dev = ["mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8"]
+release = ["build==1.6.1", "twine==7.0.0"]
 
 [tool.pytest.ini_options]
 addopts = ["--strict-config", "--strict-markers", "-ra"]

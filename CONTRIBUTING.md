@@ -44,5 +44,11 @@ your fix works, the suite fails because the test now passes. Remove its
 3. Push a tag with the same version, such as `v1.2.0`.
 
 The release workflow runs CI, checks that the tag matches the version and
-publishes to PyPI. It needs a one-time setup on PyPI: a trusted publisher for this
-repository with workflow `release.yml` and environment `pypi`.
+publishes to PyPI. It rejects development versions such as `1.2.0.dev0`.
+
+It needs a one-time setup before the first tag:
+
+- On GitHub, create the environment `pypi`, limit it to `v*` tags and add a required
+  reviewer. Without this, any matching tag publishes.
+- On PyPI, add a trusted publisher for this repository with workflow `release.yml`
+  and environment `pypi`.
