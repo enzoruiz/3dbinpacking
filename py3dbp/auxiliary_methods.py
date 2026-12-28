@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -49,6 +49,25 @@ def to_decimal(value: int | float | str | Decimal) -> Decimal:
         value = format(value, ".15g")
 
     return Decimal(value)
+
+
+def check_number(
+    name: str, field: str, value: int | float | str | Decimal, allow_zero: bool = False
+) -> None:
+    try:
+        number = to_decimal(value)
+    except InvalidOperation:
+        number = Decimal("NaN")
+    except TypeError:
+        raise TypeError(
+            f"{field} of {name!r} must be a number, got {value!r}"
+        ) from None
+
+    if not number.is_finite() or number < 0 or (number == 0 and not allow_zero):
+        limit = "0 or more" if allow_zero else "greater than 0"
+        raise ValueError(
+            f"{field} of {name!r} must be a finite number, {limit}, got {value!r}"
+        )
 
 
 def round_input(

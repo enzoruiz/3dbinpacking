@@ -11,7 +11,12 @@ More control over how items are packed, and easier results.
 - **New:** see how full each bin is with `get_volume_usage()`.
 - **New:** take an item out of a bin with `remove_item()`, or empty it with `clear()` (#27).
 - **New:** export the result with `to_dict()`, ready for JSON.
+- **Fixed:** sizes and weights with decimals work with `put_item()`.
 - **Fixed:** `packer.unfit_items` was always empty. It now lists the items that did not fit in any bin.
+
+Before you update:
+
+- Sizes of 0 or less, negative weights and infinite values now raise a `ValueError`. A weight of 0 is still valid.
 
 ## 1.2.0 (2026-12-28)
 
