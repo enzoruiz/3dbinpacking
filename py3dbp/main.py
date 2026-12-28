@@ -3,7 +3,13 @@ from copy import copy
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any, Literal, get_args
 
-from .auxiliary_methods import boxes_overlap, intersect, round_input, set_to_decimal
+from .auxiliary_methods import (
+    boxes_overlap,
+    intersect,
+    round_input,
+    set_to_decimal,
+    to_decimal,
+)
 from .constants import Axis, RotationType
 
 DEFAULT_NUMBER_OF_DECIMALS = 3
@@ -14,6 +20,10 @@ START_POSITION: list[Any] = [0, 0, 0]
 Number = int | float | str | Decimal
 
 Order = Literal["smaller_first", "bigger_first", "unchanged"]
+
+
+def multiply_sizes(box: "Item | Bin") -> Decimal:
+    return to_decimal(box.width) * to_decimal(box.height) * to_decimal(box.depth)
 
 
 class Item:
@@ -88,6 +98,28 @@ class Item:
 
         return dimension
 
+    def _describe(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "width": float(self.width),
+            "height": float(self.height),
+            "depth": float(self.depth),
+            "weight": float(self.weight),
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        """Describe a placed item with values that json accepts.
+
+        width, height and depth are the original ones. dimensions are the space used
+        along each axis after the rotation.
+        """
+        return {
+            **self._describe(),
+            "position": [float(value) for value in self.position],
+            "rotation_type": self.rotation_type,
+            "dimensions": [float(value) for value in self.get_dimension()],
+        }
+
 
 class Bin:
     # The part of items placed by the last pack(). A packer that distributes items
@@ -140,6 +172,41 @@ class Bin:
             total_weight += item.weight
 
         return set_to_decimal(total_weight, self.number_of_decimals)
+
+    def get_used_volume(self) -> Decimal:
+        # Without rounding each item, so many small ones add up correctly.
+        return sum((multiply_sizes(item) for item in self.items), Decimal(0))
+
+    def get_volume_usage(self) -> float:
+        """Return the used part of the bin, from 0.0 (empty) to 1.0 (full)."""
+        volume = multiply_sizes(self)
+        return float(self.get_used_volume() / volume) if volume else 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        """Describe the bin and its items with values that json accepts."""
+        return {
+            "name": self.name,
+            "width": float(self.width),
+            "height": float(self.height),
+            "depth": float(self.depth),
+            "max_weight": float(self.max_weight),
+            "total_weight": float(self.get_total_weight()),
+            "volume_usage": self.get_volume_usage(),
+            "items": [item.to_dict() for item in self.items],
+            "unfitted_items": [item._describe() for item in self.unfitted_items],
+        }
+
+    def remove_item(self, item: Item) -> None:
+        """Take an item out of the bin. The other items stay where they are."""
+        if not any(placed is item for placed in self.items):
+            raise ValueError(f"{item.name} is not in bin {self.name}")
+
+        self.items = [placed for placed in self.items if placed is not item]
+
+    def clear(self) -> None:
+        """Empty the bin, including the items placed with put_item()."""
+        self.items = []
+        self.unfitted_items = []
 
     def put_item(self, item: Item, pivot: list[Any]) -> bool:
         # An item is one physical object, so it cannot be in the bin twice.
@@ -219,6 +286,13 @@ class Packer:
         self.total_items = len(self.items) + 1
 
         return self.items.append(item)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Describe the result of pack() with values that json accepts."""
+        return {
+            "bins": [bin.to_dict() for bin in self.bins],
+            "unfit_items": [item._describe() for item in self.unfit_items],
+        }
 
     def pack_to_bin(self, bin: Bin, item: Item) -> None:
         fitted = False
@@ -300,8 +374,8 @@ class Packer:
 
     def _items_for(
         self, bin: Bin, is_last_bin: bool, placed_by_hand: set[int]
-    ) -> list[Item]:
-        """Return the items to try in one bin when every bin tries every item.
+    ) -> list[tuple[Item, Item]]:
+        """Pair each queued item with the one to try in a bin, in the default mode.
 
         Each bin needs its own positions, so all bins but the last take copies and
         the caller's items end up describing the last bin. Items placed by hand are
@@ -314,7 +388,7 @@ class Packer:
             use_original = is_last_bin and id(item) not in placed_by_hand
             items.setdefault(id(item), item if use_original else copy(item))
 
-        return [items[id(item)] for item in queue]
+        return [(item, items[id(item)]) for item in queue]
 
     def pack(
         self,
@@ -369,9 +443,20 @@ class Packer:
             self._distribute(bins, placed_by_hand)
             return
 
+        fitted = set(placed_by_hand)
         for bin in bins:
-            is_last_bin = bin is bins[-1]
-            self._pack_items(bin, self._items_for(bin, is_last_bin, placed_by_hand))
+            pairs = self._items_for(bin, bin is bins[-1], placed_by_hand)
+            self._pack_items(bin, [item for _, item in pairs])
+            packed = {id(item) for item in bin._packed_items}
+            fitted |= {id(queued) for queued, item in pairs if id(item) in packed}
+
+        self.unfit_items = []
+        for item in self.items:
+            # Only the first unit of an item queued twice can be in a bin.
+            if id(item) in fitted:
+                fitted.remove(id(item))
+            else:
+                self.unfit_items.append(item)
 
     def _pack_items(self, bin: Bin, items: list[Item]) -> None:
         already_in_bin = len(bin.items)
@@ -398,3 +483,5 @@ class Packer:
                     self.items.remove(item)
                     placed.add(id(item))
                 self._distribution_leftovers = tuple(self.items)
+
+        self.unfit_items = list(self.items)
