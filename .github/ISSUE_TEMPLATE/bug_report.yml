@@ -1,0 +1,32 @@
+name: Bug report
+description: The library gives a wrong result or fails
+labels: [bug]
+body:
+  - type: textarea
+    id: code
+    attributes:
+      label: Code that reproduces it
+      description: A complete script with the bins, the items and the options passed to pack().
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include the output or the full error.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: py3dbp and Python versions
+      placeholder: py3dbp 1.1.2, Python 3.12
+    validations:
+      required: true

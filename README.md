@@ -1,7 +1,11 @@
 3D Bin Packing
 ====
 
-3D Bin Packing implementation based on [this paper](erick_dube_507-034.pdf). The code is based on [gedex](https://github.com/gedex/bp3d) implementation in Go.
+[![CI](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml/badge.svg)](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/py3dbp)](https://pypi.org/project/py3dbp/)
+[![Python versions](https://img.shields.io/pypi/pyversions/py3dbp)](https://pypi.org/project/py3dbp/)
+
+3D Bin Packing implementation based on [this paper](https://github.com/enzoruiz/3dbinpacking/blob/master/erick_dube_507-034.pdf). The code is based on [gedex](https://github.com/gedex/bp3d) implementation in Go.
 
 ## Features
 1. Sorting Bins and Items:
@@ -17,6 +21,8 @@
 ```
 pip install py3dbp
 ```
+
+The next release requires Python 3.10 or newer.
 
 ## Basic Explanation
 
@@ -86,6 +92,14 @@ for b in packer.bins:
 
 ```
 
+## Known Limitations
+
+- With several bins and `distribute_items=False`, the bins share the same `Item` objects. Which items fit in each bin is correct, but their positions and rotations are only reliable for the last bin in `packer.bins`. Pack one bin at a time with new items if you need positions ([#25](https://github.com/enzoruiz/3dbinpacking/issues/25)).
+- Create new `Packer`, `Bin` and `Item` objects for each run. Reusing them keeps old results ([#33](https://github.com/enzoruiz/3dbinpacking/issues/33)).
+- Sizes are rounded to `number_of_decimals`, so an item slightly larger than the bin can be accepted.
+- Gravity is not considered: items can be placed without support ([#34](https://github.com/enzoruiz/3dbinpacking/issues/34)).
+- The packing is a fast approximation, not the optimal one. `bigger_first=True` usually fills bins better.
+
 ## Latest Stable Version
     py3dbp==1.1.2
 
@@ -97,12 +111,18 @@ for b in packer.bins:
 - **0.x**
     - Try to put all items in the first bin that can fit at least one.
 
+See the [changelog](https://github.com/enzoruiz/3dbinpacking/blob/master/CHANGELOG.md) for details.
+
+## Contributing
+
+See [CONTRIBUTING.md](https://github.com/enzoruiz/3dbinpacking/blob/master/CONTRIBUTING.md).
+
 ## Credit
 
 * https://github.com/bom-d-van/binpacking
 * https://github.com/gedex/bp3d
-* [Optimizing three-dimensional bin packing through simulation](erick_dube_507-034.pdf)
+* [Optimizing three-dimensional bin packing through simulation](https://github.com/enzoruiz/3dbinpacking/blob/master/erick_dube_507-034.pdf)
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](https://github.com/enzoruiz/3dbinpacking/blob/master/LICENSE)
