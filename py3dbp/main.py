@@ -1,7 +1,7 @@
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from copy import copy
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
-from typing import Any
+from typing import Any, Literal, get_args
 
 from .auxiliary_methods import boxes_overlap, intersect, round_input, set_to_decimal
 from .constants import Axis, RotationType
@@ -13,16 +13,34 @@ START_POSITION: list[Any] = [0, 0, 0]
 # Decimal, so those attributes are typed as Any.
 Number = int | float | str | Decimal
 
+Order = Literal["smaller_first", "bigger_first", "unchanged"]
+
 
 class Item:
+    allowed_rotations: Sequence[int] = RotationType.ALL
+
     def __init__(
-        self, name: str, width: Number, height: Number, depth: Number, weight: Number
+        self,
+        name: str,
+        width: Number,
+        height: Number,
+        depth: Number,
+        weight: Number,
+        allowed_rotations: Iterable[int] = RotationType.ALL,
     ) -> None:
+        rotations = list(allowed_rotations)
+        if not rotations or any(r not in RotationType.ALL for r in rotations):
+            raise ValueError(
+                "allowed_rotations needs one or more RotationType values, "
+                f"got {rotations}"
+            )
+
         self.name = name
         self.width: Any = width
         self.height: Any = height
         self.depth: Any = depth
         self.weight: Any = weight
+        self.allowed_rotations = rotations
         self.rotation_type = 0
         self.position: list[Any] = list(START_POSITION)
         self.number_of_decimals = DEFAULT_NUMBER_OF_DECIMALS
@@ -145,7 +163,7 @@ class Bin:
         previous_rotation_type = item.rotation_type
         item.position = pivot
 
-        for rotation_type in RotationType.ALL:
+        for rotation_type in item.allowed_rotations:
             item.rotation_type = rotation_type
             dimension = item.get_dimension()
             if (
@@ -235,10 +253,11 @@ class Packer:
         if not fitted:
             bin.unfitted_items.append(item)
 
-    def _take_back_items(self) -> None:
+    def _take_back_items(self, keep_order: bool) -> None:
         """Empty the bins and queue again what earlier distributions put in them.
 
-        Items that the caller took out of a bin are not queued again.
+        Items that the caller took out of a bin are not queued again. With keep_order,
+        the others go back to their place in the list without moving the rest.
         """
         bins = {id(bin) for bin in self.bins}
         for bin in self.bins:
@@ -247,6 +266,7 @@ class Packer:
         leftovers = {id(item) for item in self._distribution_leftovers}
         queued_again = {id(item) for item in self.items} - leftovers
         elsewhere = []
+        returned = []
 
         for bin, placed in self._distributed:
             if id(bin) not in bins:
@@ -255,12 +275,27 @@ class Packer:
 
             for item in placed:
                 if id(item) not in queued_again:
-                    self.items.append(item)
+                    returned.append(item)
                     queued_again.add(id(item))
 
         # Same order as last time, so that repeating a call gives the same result.
         order = {id(item): n for n, item in enumerate(self._distribution_input)}
-        self.items.sort(key=lambda item: order.get(id(item), len(order)))
+        last = len(order)
+        returned.sort(key=lambda item: order.get(id(item), last))
+        if keep_order:
+            for item in returned:
+                position = order.setdefault(id(item), last)
+                known = [order.get(id(queued)) for queued in self.items]
+                after = [
+                    n for n, p in enumerate(known) if p is not None and p > position
+                ]
+                before = [n for n, p in enumerate(known) if p is not None]
+                index = after[0] if after else before[-1] + 1 if before else 0
+                self.items.insert(index, item)
+        else:
+            self.items.extend(returned)
+            self.items.sort(key=lambda item: order.get(id(item), last))
+
         self._distributed = elsewhere
 
     def _items_for(
@@ -286,8 +321,25 @@ class Packer:
         bigger_first: bool = False,
         distribute_items: bool = False,
         number_of_decimals: int = DEFAULT_NUMBER_OF_DECIMALS,
+        *,
+        bin_order: Order | None = None,
+        item_order: Order | None = None,
     ) -> None:
-        self._take_back_items()
+        """Pack the items into the bins.
+
+        bin_order and item_order say what goes first. They follow bigger_first unless
+        given, and "unchanged" keeps the current order of the list.
+        """
+        default: Order = "bigger_first" if bigger_first else "smaller_first"
+        bin_order = default if bin_order is None else bin_order
+        item_order = default if item_order is None else item_order
+        for option, order in (("bin_order", bin_order), ("item_order", item_order)):
+            if order not in get_args(Order):
+                raise ValueError(
+                    f"{option} must be one of {get_args(Order)}, got {order!r}"
+                )
+
+        self._take_back_items(keep_order=item_order == "unchanged")
 
         # Items placed directly with put_item() stay where the caller put them.
         placed_by_hand = {id(item) for bin in self.bins for item in bin.items}
@@ -301,8 +353,14 @@ class Packer:
                 item.position = list(START_POSITION)
                 item.rotation_type = RotationType.RT_WHD
 
-        self.bins.sort(key=lambda bin: bin.get_volume(), reverse=bigger_first)
-        self.items.sort(key=lambda item: item.get_volume(), reverse=bigger_first)
+        if bin_order != "unchanged":
+            self.bins.sort(
+                key=lambda bin: bin.get_volume(), reverse=bin_order == "bigger_first"
+            )
+        if item_order != "unchanged":
+            self.items.sort(
+                key=lambda item: item.get_volume(), reverse=item_order == "bigger_first"
+            )
 
         # The same bin can be in the packer more than once.
         bins = list({id(bin): bin for bin in self.bins}.values())
@@ -325,8 +383,7 @@ class Packer:
 
     def _distribute(self, bins: list[Bin], placed_by_hand: set[int]) -> None:
         self.items[:] = [i for i in self.items if id(i) not in placed_by_hand]
-        self._distribution_input = tuple(self.items)
-        self._distribution_leftovers = ()
+        self._distribution_input = self._distribution_leftovers = tuple(self.items)
         placed: set[int] = set()
 
         for bin in bins:
@@ -335,10 +392,9 @@ class Packer:
             try:
                 self._pack_items(bin, pending)
             finally:
+                # Also after an error, so that the next pack() finds every item.
                 self._distributed = [*self._distributed, (bin, bin._packed_items)]
-
-            for item in bin._packed_items:
-                self.items.remove(item)
-                placed.add(id(item))
-
-        self._distribution_leftovers = tuple(self.items)
+                for item in bin._packed_items:
+                    self.items.remove(item)
+                    placed.add(id(item))
+                self._distribution_leftovers = tuple(self.items)
