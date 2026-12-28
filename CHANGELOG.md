@@ -1,32 +1,36 @@
 # Changelog
 
-This project follows [Semantic Versioning](https://semver.org/).
+A short summary of what each version brings. Newest first.
 
-## Unreleased
+## 1.2.0 (not released yet)
 
-### Added
-- Type hints, shipped with a `py.typed` marker.
-- Automated tests, linting and releases.
+More reliable results, and faster.
 
-### Changed
-- Python 3.11 or newer is required. Older versions keep installing 1.1.2.
-- Packaging moved from `setup.py` to `pyproject.toml`.
+- **Fixed:** item positions are now correct when you use several bins (#25).
+- **Fixed:** you can call `pack()` again or reuse bins without leftovers from the
+  previous run (#33).
+- **Fixed:** items larger than the bin are no longer accepted because of rounding.
+- **Better:** all rotations are tried, so more items can fit.
+- **New:** type hints.
 
-## 1.1.2 - 2020-07-04
+Before you update:
 
-### Fixed
-- Pivots use the rotated dimensions of the items already in the bin (#10, #11).
+- Python 3.11 or newer is required.
+- If your sizes have more than 3 decimals, raise `number_of_decimals`. Otherwise fewer
+  items may fit than before.
+- Create one `Item` per unit. With `distribute_items=True`, the same object added
+  several times is now placed only once.
 
-## 1.1 - 2020-04-24
+## 1.1.2 (2020-07-04)
 
-### Added
-- `number_of_decimals` option.
+- **Fixed:** wrong positions next to rotated items (#10).
 
-### Fixed
-- An item is no longer placed more than once in the same bin (#8).
+## 1.1 (2020-04-24)
 
-## 1.0.0 - 2020-03-15
+- **New:** choose how many decimals to use with `number_of_decimals`.
+- **Fixed:** an item could be placed more than once in the same bin.
 
-### Added
-- `distribute_items` option.
-- Fitted and unfitted items for each bin.
+## 1.0.0 (2020-03-15)
+
+- **New:** split the items among all the bins with `distribute_items`.
+- **New:** see which items fit and which did not in each bin.

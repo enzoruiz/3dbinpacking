@@ -1,32 +1,30 @@
 from decimal import Decimal
-from typing import TYPE_CHECKING
-
-from .constants import Axis
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .main import Item
 
 
-def rect_intersect(item1: "Item", item2: "Item", x: int, y: int) -> bool:
-    d1 = item1.get_dimension()
-    d2 = item2.get_dimension()
+def boxes_overlap(
+    position1: list[Any], size1: list[Any], position2: list[Any], size2: list[Any]
+) -> bool:
+    # Compares the distance between centers, doubled to avoid dividing. This runs
+    # for every pair of items, so it is written out instead of looping over the axes.
+    x1, y1, z1 = position1
+    x2, y2, z2 = position2
+    w1, h1, d1 = size1
+    w2, h2, d2 = size2
 
-    cx1 = item1.position[x] + d1[x] / 2
-    cy1 = item1.position[y] + d1[y] / 2
-    cx2 = item2.position[x] + d2[x] / 2
-    cy2 = item2.position[y] + d2[y] / 2
-
-    ix = max(cx1, cx2) - min(cx1, cx2)
-    iy = max(cy1, cy2) - min(cy1, cy2)
-
-    return bool(ix < (d1[x] + d2[x]) / 2 and iy < (d1[y] + d2[y]) / 2)
+    return bool(
+        abs((x1 + x1 + w1) - (x2 + x2 + w2)) < w1 + w2
+        and abs((y1 + y1 + h1) - (y2 + y2 + h2)) < h1 + h2
+        and abs((z1 + z1 + d1) - (z2 + z2 + d2)) < d1 + d2
+    )
 
 
 def intersect(item1: "Item", item2: "Item") -> bool:
-    return (
-        rect_intersect(item1, item2, Axis.WIDTH, Axis.HEIGHT)
-        and rect_intersect(item1, item2, Axis.HEIGHT, Axis.DEPTH)
-        and rect_intersect(item1, item2, Axis.WIDTH, Axis.DEPTH)
+    return boxes_overlap(
+        item1.position, item1.get_dimension(), item2.position, item2.get_dimension()
     )
 
 
@@ -40,3 +38,19 @@ def set_to_decimal(
     exponent = get_limit_number_of_decimals(number_of_decimals)
 
     return Decimal(value).quantize(exponent)
+
+
+def round_input(
+    value: int | float | str | Decimal, number_of_decimals: int, rounding: str
+) -> Decimal:
+    """Round a size or weight given by the caller in one direction.
+
+    Floats carry noise (1.1 is really 1.100000000000000088...), which would round a
+    clean value up or down a whole step, so only their 15 reliable digits are used.
+    """
+    if isinstance(value, float):
+        value = format(value, ".15g")
+
+    return Decimal(value).quantize(
+        get_limit_number_of_decimals(number_of_decimals), rounding=rounding
+    )

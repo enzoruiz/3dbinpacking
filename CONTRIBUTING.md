@@ -25,21 +25,17 @@ pytest
 To run the linters on every commit, install [pre-commit](https://pre-commit.com/)
 and run `pre-commit install`. Commit with the virtual environment active.
 
-## Fix a known bug
-
-`tests/test_known_bugs.py` holds confirmed bugs as strict expected failures. When
-your fix works, the suite fails because the test now passes. Remove its
-`@known_bug` marker in the same pull request.
-
 ## Open a pull request
 
 - Keep it to one change, with a test for the new behavior.
 - Check placements with `find_problems` from `tests/packing_checker.py`.
-- Add a line to `CHANGELOG.md` under "Unreleased" if users will notice it.
+- If users will notice the change, add one short, plain line to the top version in
+  `CHANGELOG.md`. Say what it means for them, not how it works.
 
 ## Release (maintainers)
 
-1. Set `version` in `pyproject.toml` and date the section in `CHANGELOG.md`.
+1. Set `version` in `pyproject.toml` and replace "not released yet" with the date in
+   `CHANGELOG.md`.
 2. Merge to `master`.
 3. Push a tag with the same version, such as `v1.2.0`.
 
