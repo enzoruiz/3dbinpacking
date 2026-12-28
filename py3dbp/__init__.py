@@ -1,1 +1,3 @@
-from .main import Packer, Bin, Item
+from .main import Bin as Bin
+from .main import Item as Item
+from .main import Packer as Packer
