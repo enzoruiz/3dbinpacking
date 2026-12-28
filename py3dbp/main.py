@@ -5,6 +5,7 @@ from typing import Any, Literal, get_args
 
 from .auxiliary_methods import (
     boxes_overlap,
+    check_number,
     intersect,
     round_input,
     set_to_decimal,
@@ -13,6 +14,7 @@ from .auxiliary_methods import (
 from .constants import Axis, RotationType
 
 DEFAULT_NUMBER_OF_DECIMALS = 3
+EXACT_NUMBER_OF_DECIMALS = 15
 START_POSITION: list[Any] = [0, 0, 0]
 
 # Sizes and weights hold the caller's value until format_numbers() turns them into
@@ -20,6 +22,14 @@ START_POSITION: list[Any] = [0, 0, 0]
 Number = int | float | str | Decimal
 
 Order = Literal["smaller_first", "bigger_first", "unchanged"]
+
+
+def needs_decimal(value: Any) -> bool:
+    return isinstance(value, float | str)
+
+
+def to_exact(values: Iterable[Any]) -> list[Any]:
+    return [to_decimal(v) if needs_decimal(v) else v for v in values]
 
 
 def multiply_sizes(box: "Item | Bin") -> Decimal:
@@ -44,6 +54,9 @@ class Item:
                 "allowed_rotations needs one or more RotationType values, "
                 f"got {rotations}"
             )
+        for field, size in (("width", width), ("height", height), ("depth", depth)):
+            check_number(name, field, size)
+        check_number(name, "weight", weight, allow_zero=True)
 
         self.name = name
         self.width: Any = width
@@ -98,6 +111,17 @@ class Item:
 
         return dimension
 
+    def _is_exact(self) -> bool:
+        numbers = (self.width, self.height, self.depth, self.weight)
+        return not any(needs_decimal(number) for number in numbers)
+
+    def _make_exact(self) -> None:
+        """Make the item compatible with a packed bin, without rounding it."""
+        self.width, self.height, self.depth, self.weight = to_exact(
+            (self.width, self.height, self.depth, self.weight)
+        )
+        self.position = to_exact(self.position)
+
     def _describe(self) -> dict[str, Any]:
         return {
             "name": self.name,
@@ -134,6 +158,10 @@ class Bin:
         depth: Number,
         max_weight: Number,
     ) -> None:
+        for field, size in (("width", width), ("height", height), ("depth", depth)):
+            check_number(name, field, size)
+        check_number(name, "max_weight", max_weight, allow_zero=True)
+
         self.name = name
         self.width: Any = width
         self.height: Any = height
@@ -166,10 +194,7 @@ class Bin:
         )
 
     def get_total_weight(self) -> Decimal:
-        total_weight = 0
-
-        for item in self.items:
-            total_weight += item.weight
+        total_weight = sum((to_decimal(item.weight) for item in self.items), Decimal(0))
 
         return set_to_decimal(total_weight, self.number_of_decimals)
 
@@ -213,6 +238,37 @@ class Bin:
         if any(placed is item for placed in self.items):
             return False
 
+        # pack() turns the numbers of the bin into Decimal. Before that, or with an item
+        # that still has floats, try with exact copies: floats would add noise.
+        is_packed = all(
+            isinstance(size, Decimal) for size in (self.width, self.height, self.depth)
+        )
+        if is_packed and item._is_exact() and not any(map(needs_decimal, pivot)):
+            return self._place(item, pivot)
+
+        exact_item = copy(item)
+        exact_item._make_exact()
+        if not self._exact_copy()._place(exact_item, to_exact(pivot)):
+            return False
+
+        item.position = pivot
+        item.rotation_type = exact_item.rotation_type
+        if is_packed:
+            item._make_exact()
+        self.items.append(item)
+        return True
+
+    def _exact_copy(self) -> "Bin":
+        exact = copy(self)
+        for field in ("width", "height", "depth", "max_weight"):
+            setattr(exact, field, to_decimal(getattr(self, field)))
+        exact.number_of_decimals = EXACT_NUMBER_OF_DECIMALS  # for the total weight
+        exact.items = [copy(item) for item in self.items]
+        for item in exact.items:
+            item._make_exact()
+        return exact
+
+    def _place(self, item: Item, pivot: list[Any]) -> bool:
         # One pass over the bin discards most positions before trying rotations.
         sizes = (item.width, item.height, item.depth)
         smallest = [min(sizes)] * 3
@@ -243,7 +299,8 @@ class Bin:
             if any(intersect(placed, item) for placed in obstacles):
                 continue
 
-            if self.get_total_weight() + item.weight > self.max_weight:
+            weight = to_decimal(self.get_total_weight()) + to_decimal(item.weight)
+            if weight > to_decimal(self.max_weight):
                 break
 
             self.items.append(item)
@@ -421,9 +478,13 @@ class Packer:
         for bin in self.bins:
             bin.format_numbers(number_of_decimals)
 
+            for item in bin.items:
+                item._make_exact()
+
         for item in self.items:
-            item.format_numbers(number_of_decimals)
+            # Rounding up an item placed by hand could push it into its neighbors.
             if id(item) not in placed_by_hand:
+                item.format_numbers(number_of_decimals)
                 item.position = list(START_POSITION)
                 item.rotation_type = RotationType.RT_WHD
 

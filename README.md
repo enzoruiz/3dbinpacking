@@ -31,6 +31,8 @@ Bin and Items have the same creation params:
 my_bin = Bin(name, width, height, depth, max_weight)
 my_item = Item(name, width, height, depth, weight)
 ```
+Sizes must be greater than 0 and weights cannot be negative. Otherwise you get a `ValueError`.
+
 Packer have three main functions:
 ```
 packer = Packer()           # PACKER DEFINITION
@@ -130,9 +132,8 @@ for b in packer.bins:
 
 ## Known Limitations
 
-- Sizes and weights are rounded to `number_of_decimals`: items up and bins down, so an accepted item always fits. If your sizes have more than 3 decimals and must fit exactly, raise `number_of_decimals` in the first call to `pack()`: rounding changes the `Bin` and `Item` objects.
+- Sizes and weights are rounded to `number_of_decimals`: items up and bins down, so an accepted item always fits. Items that you place with `put_item()` are not rounded. If your sizes have more than 3 decimals and must fit exactly, raise `number_of_decimals` in the first call to `pack()`: rounding changes the `Bin` and `Item` objects.
 - To keep the positions of an earlier result, create new `Item` objects before you pack into other bins. Packing the same objects again overwrites the positions in the last bin.
-- Use whole numbers or `Decimal` for the size and position of items that you place with `put_item()` before calling `pack()`. Fractional floats raise `TypeError`.
 - Gravity is not considered: items can be placed without support ([#34](https://github.com/enzoruiz/3dbinpacking/issues/34)).
 - The packing is a fast approximation, not the optimal one. `bigger_first=True` usually fills bins better.
 
