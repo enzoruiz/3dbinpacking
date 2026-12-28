@@ -25,12 +25,6 @@ pytest
 To run the linters on every commit, install [pre-commit](https://pre-commit.com/)
 and run `pre-commit install`. Commit with the virtual environment active.
 
-## Fix a known bug
-
-`tests/test_known_bugs.py` holds confirmed bugs as strict expected failures. When
-your fix works, the suite fails because the test now passes. Remove its
-`@known_bug` marker in the same pull request.
-
 ## Open a pull request
 
 - Keep it to one change, with a test for the new behavior.

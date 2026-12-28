@@ -48,6 +48,12 @@ my_bin.items                # GET ALL FITTED ITEMS IN EACH BIN
 my_bin.unfitted_items       # GET ALL UNFITTED ITEMS IN EACH BIN
 ```
 
+Read positions and rotations from `my_bin.items`. With `distribute_items=False`, each bin has its own copies of the items, and only the last bin in `packer.bins` holds the objects you added.
+
+With `distribute_items=True`, `packer.items` keeps the items that did not fit in any bin.
+
+Calling `pack()` again empties the bins and packs their items again. Items that `pack()` did not place, such as those you put in a bin with `my_bin.put_item(item, position)`, stay in place.
+
 
 ## Usage
 
@@ -94,9 +100,9 @@ for b in packer.bins:
 
 ## Known Limitations
 
-- With several bins and `distribute_items=False`, the bins share the same `Item` objects. Which items fit in each bin is correct, but their positions and rotations are only reliable for the last bin in `packer.bins`. Pack one bin at a time with new items if you need positions ([#25](https://github.com/enzoruiz/3dbinpacking/issues/25)).
-- Create new `Packer`, `Bin` and `Item` objects for each run. Reusing them keeps old results ([#33](https://github.com/enzoruiz/3dbinpacking/issues/33)).
-- Sizes are rounded to `number_of_decimals`, so an item slightly larger than the bin can be accepted.
+- Sizes and weights are rounded to `number_of_decimals`: items up and bins down, so an accepted item always fits. If your sizes have more than 3 decimals and must fit exactly, raise `number_of_decimals` in the first call to `pack()`: rounding changes the `Bin` and `Item` objects.
+- To keep the positions of an earlier result, create new `Item` objects before you pack into other bins. Packing the same objects again overwrites the positions in the last bin.
+- Use whole numbers or `Decimal` for the size and position of items that you place with `put_item()` before calling `pack()`. Fractional floats raise `TypeError`.
 - Gravity is not considered: items can be placed without support ([#34](https://github.com/enzoruiz/3dbinpacking/issues/34)).
 - The packing is a fast approximation, not the optimal one. `bigger_first=True` usually fills bins better.
 
