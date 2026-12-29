@@ -114,6 +114,27 @@ print([packed.bin.name for packed in one_bin.bins], len(one_bin.unplaced))
 ['large'] 4
 ```
 
+## See it in 3D
+
+`to_html()` returns a web page with all the bins in 3D. Save it and open it in any browser:
+
+```python
+from pathlib import Path
+
+Path("result.html").write_text(result.to_html())
+```
+
+![The page of a result, with a bin in 3D and the list of its items](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/result-page.png)
+
+The page is one file that needs nothing else: no internet, no Python and no other packages. You can send it to the person who fills the bins. There they can:
+
+- **Turn the bin** with the mouse, one finger or the arrows, and zoom with the wheel or two fingers.
+- **Find an item**: click it in the bin or in the list. The others become transparent, and its position and size are shown.
+- **Go step by step**: move the slider to see the items one by one, from the bottom up. This order does not consider the door of a truck or the unloading.
+- **See inside**: hide some kinds of items, or make all of them transparent.
+
+For only one bin, use `result.bins[0].to_html()`.
+
 ## Keep items from floating
 
 By default, items can float. `min_support` is the part of its base, from 0 to 1, that each item needs to have on the floor or on other items.
@@ -171,7 +192,7 @@ import json
 text = json.dumps(result.to_dict())
 ```
 
-**3D view.** `plot()` draws one bin with matplotlib. Install it with `pip install "py3dbp[plot]"`.
+**Image.** `plot()` draws one bin with matplotlib. Install it with `pip install "py3dbp[plot]"`.
 
 ```python
 figure = result.bins[0].plot()

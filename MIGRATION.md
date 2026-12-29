@@ -131,7 +131,7 @@ In 2.0, `bin` is what you give, and `packed` is one of `result.bins`: a used bin
 | `bin.get_used_volume()` | `packed.used_volume` |
 | `bin.get_volume_usage()` | `packed.volume_usage` |
 | `bin.get_total_weight()` | `packed.total_weight` |
-| `bin.plot()` | `packed.plot()` |
+| `bin.plot()` | `packed.plot()`, or `result.to_html()` to see all the bins in the browser. |
 | `bin.to_dict()` | `packed.to_dict()`, with other keys: see below. |
 | `bin.string()` | Gone. Print the values that you need. |
 | `bin.put_item()`, `bin.remove_item()`, `bin.clear()` | Gone, without a replacement yet. |
