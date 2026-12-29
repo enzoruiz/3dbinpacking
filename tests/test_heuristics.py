@@ -2,6 +2,7 @@ from fractions import Fraction
 from random import Random
 
 import pytest
+import simple_spaces
 from plan_checker import find_plan_problems
 
 from py3dbp import UPRIGHT_ROTATIONS, Bin, Goal, Item, Rotation
@@ -10,7 +11,6 @@ from py3dbp._search.budget import Budget
 from py3dbp._search.heuristics import build_plans, improve
 from py3dbp._search.loading import Block, Loading, find_blocks
 from py3dbp._search.problem import Load, Placed, make_problem
-from py3dbp._spaces import cut
 
 
 def make_random_problem(seed):
@@ -252,7 +252,8 @@ def test_spaces_are_the_same_as_in_the_simple_version():
     problem = make_problem(items, [Bin("bin", 12, 12, 12)])
     for seed in range(100):
         random = Random(seed)
-        loading = Loading(problem, 0)
+        smallest = 1 + seed % 3
+        loading = Loading(problem, 0, (smallest,) * 3)
         spaces = [(0, 0, 0, 12, 12, 12)]
         for _ in range(8):
             assert sorted(loading.spaces) == sorted(spaces)
@@ -263,7 +264,7 @@ def test_spaces_are_the_same_as_in_the_simple_version():
             size = [random.randint(1, space[n + 3] - start[n]) for n in range(3)]
             loading.place(Block(0, *start, *size))
             end = [a + b for a, b in zip(start, size, strict=True)]
-            spaces = cut(spaces, (*start, *end))
+            spaces = simple_spaces.cut(spaces, (*start, *end), smallest)
 
 
 def test_a_load_becomes_blocks_and_the_same_load_again():

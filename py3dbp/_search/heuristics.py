@@ -15,8 +15,9 @@ from math import inf
 from operator import itemgetter
 from random import Random
 
+from .._spaces import Space
 from .budget import Budget, BudgetExhausted
-from .loading import Block, Loading, Space, find_blocks
+from .loading import Block, Loading, find_blocks
 from .problem import Plan, Problem, Size
 
 

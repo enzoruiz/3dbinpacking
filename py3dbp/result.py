@@ -7,7 +7,8 @@ from math import lcm
 from typing import TYPE_CHECKING, Any
 
 from ._numbers import add, from_fraction, multiply
-from ._spaces import Region, cut
+from ._spaces import Space as Region
+from ._spaces import cut
 from .models import Bin, Goal, Item, Rotation, Size
 
 if TYPE_CHECKING:
@@ -84,13 +85,14 @@ class PackedBin:
         # Whole numbers are exact, and much faster than fractions.
         ratios = [[side.as_integer_ratio() for side in corner] for corner in corners]
         unit = lcm(*(bottom for corner in ratios for _, bottom in corner))
-        whole, *boxes = [
-            tuple(top * (unit // bottom) for top, bottom in corner) for corner in ratios
-        ]
+        regions: list[Region] = []
+        for corner in ratios:
+            x1, y1, z1, x2, y2, z2 = (top * (unit // bottom) for top, bottom in corner)
+            regions.append((x1, y1, z1, x2, y2, z2))
 
-        spaces: list[Region] = [whole]
-        for x1, y1, z1, x2, y2, z2 in boxes:
-            spaces = cut(spaces, (x1, y1, z1, x2, y2, z2))
+        spaces = regions[:1]  # the whole bin
+        for region in regions[1:]:
+            spaces = cut(spaces, region)
 
         found = []
         for x1, y1, z1, x2, y2, z2 in spaces:

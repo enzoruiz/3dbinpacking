@@ -1,13 +1,11 @@
 """The state of one container while it is filled."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from fractions import Fraction
 from typing import NamedTuple
 
+from .._spaces import Space, cut
 from .problem import Box, Load, Placed, Problem, Size
-
-# The lowest corner of an empty space, then the opposite one.
-Space = tuple[int, int, int, int, int, int]
 
 
 class Block(NamedTuple):
@@ -100,7 +98,7 @@ class Loading:
         if self._physics is not None:
             self._physics.place(block)
         self.blocks.append(block)
-        self.spaces = _cut(
+        self.spaces = cut(
             self.spaces,
             (
                 x,
@@ -169,110 +167,6 @@ def _join(first: Block, second: Block, axis: int) -> Block | None:
     counts = list(first[7:])
     counts[axis - 1] += second[axis + 6]
     return Block(*first[:7], *counts)
-
-
-def _cut(spaces: Sequence[Space], block: Space, smallest: Size) -> list[Space]:
-    """Do the same as py3dbp._spaces.cut, about ten times faster.
-
-    A piece on one side of the block can only be inside another one of that side, or
-    inside a space that ends on that same side. So it is compared with few others.
-    """
-    x1, y1, z1, x2, y2, z2 = block
-    min_x, min_y, min_z = smallest
-    kept: list[Space] = []
-    # For each side of the block, the spaces that touch it and then the new pieces.
-    left: list[Space] = []
-    right: list[Space] = []
-    below: list[Space] = []
-    above: list[Space] = []
-    front: list[Space] = []
-    back: list[Space] = []
-    new_left: list[Space] = []
-    new_right: list[Space] = []
-    new_below: list[Space] = []
-    new_above: list[Space] = []
-    new_front: list[Space] = []
-    new_back: list[Space] = []
-
-    for space in spaces:
-        a1, b1, c1, a2, b2, c2 = space
-        if a2 <= x1:
-            kept.append(space)
-            if a2 == x1:
-                left.append(space)
-        elif a1 >= x2:
-            kept.append(space)
-            if a1 == x2:
-                right.append(space)
-        elif b2 <= y1:
-            kept.append(space)
-            if b2 == y1:
-                below.append(space)
-        elif b1 >= y2:
-            kept.append(space)
-            if b1 == y2:
-                above.append(space)
-        elif c2 <= z1:
-            kept.append(space)
-            if c2 == z1:
-                front.append(space)
-        elif c1 >= z2:
-            kept.append(space)
-            if c1 == z2:
-                back.append(space)
-        else:
-            if x1 - a1 >= min_x:
-                new_left.append((a1, b1, c1, x1, b2, c2))
-            if a2 - x2 >= min_x:
-                new_right.append((x2, b1, c1, a2, b2, c2))
-            if y1 - b1 >= min_y:
-                new_below.append((a1, b1, c1, a2, y1, c2))
-            if b2 - y2 >= min_y:
-                new_above.append((a1, y2, c1, a2, b2, c2))
-            if z1 - c1 >= min_z:
-                new_front.append((a1, b1, c1, a2, b2, z1))
-            if c2 - z2 >= min_z:
-                new_back.append((a1, b1, z2, a2, b2, c2))
-
-    for pieces, others in (
-        (new_left, left),
-        (new_right, right),
-        (new_below, below),
-        (new_above, above),
-        (new_front, front),
-        (new_back, back),
-    ):
-        if len(pieces) == 1 and not others:
-            kept += pieces
-            continue
-        for n, (a1, b1, c1, a2, b2, c2) in enumerate(pieces):
-            for d1, e1, f1, d2, e2, f2 in others:
-                if (
-                    d1 <= a1
-                    and e1 <= b1
-                    and f1 <= c1
-                    and d2 >= a2
-                    and e2 >= b2
-                    and f2 >= c2
-                ):
-                    break
-            else:
-                for m, (d1, e1, f1, d2, e2, f2) in enumerate(pieces):
-                    if (
-                        d1 <= a1
-                        and e1 <= b1
-                        and f1 <= c1
-                        and d2 >= a2
-                        and e2 >= b2
-                        and f2 >= c2
-                        and m != n
-                        and (m < n or pieces[m] != pieces[n])
-                    ):
-                        break
-                else:
-                    kept.append(pieces[n])
-
-    return kept
 
 
 class _Physics:
