@@ -70,6 +70,23 @@ def test_each_certain_reason(item, bins, reason):
     assert get_reasons([item], bins) == {item.name: reason}
 
 
+@pytest.mark.parametrize(
+    ("position", "reason"),
+    [
+        ((0, 9, 0), Reason.NO_ROOM),  # on the shelf above, so it does not count
+        ((9, 4, 9), Reason.TOO_HEAVY),
+    ],
+)
+def test_the_fixed_items_of_a_shelf_count_for_its_limit(position, reason):
+    # Only the middle part has room for the slab, and it is held by the first shelf.
+    slab = Item("slab", 8, 3, 8, 5, rotations=Rotation.WHD)
+    fixed = [Placement(cube("f", 1, 2), position)]
+    shelves = [Shelf(2, 1, 6), Shelf(7, 1)]
+    box = Bin("box", 10, 10, 10, shelves=shelves, fixed=fixed)
+    result = pack([slab, slab], [box])
+    assert set(result.unplaced_reasons.values()) == {reason}
+
+
 def test_no_room():
     items = [cube("a", 10), cube("b", 10), cube("b", 10)]
     result = pack(items, [BOX])
@@ -95,7 +112,7 @@ def test_the_texts():
         "NO_BINS": "there are no bins",
         "NOT_ALLOWED": "none of its bins was given",
         "DOES_NOT_FIT": "it does not fit in any bin, even alone",
-        "TOO_HEAVY": "it is too heavy for every bin",
+        "TOO_HEAVY": "it is too heavy for every place where it fits",
         "GROUP": "no room was found for its whole group",
         "NO_ROOM": "no room was found for it",
     }

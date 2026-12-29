@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 from collections import Counter
 from dataclasses import replace
 
@@ -321,7 +322,8 @@ def test_it_agrees_with_brute_force(start, with_rules):
         items, bins, goal, support, groups = make_case(seed, with_rules)
         try:
             result = pack(items, bins, goal=goal, min_support=float(support), **groups)
-        except ValueError:  # the rules are impossible together
+        except ValueError as error:  # only when the rules are impossible together
+            assert re.match(r"pack\(\): the group '.' (is fixed|cannot be)", str(error))
             continue
         costs = solve(items, bins, goal, support, **groups)
         best = max(costs), costs[max(costs)]

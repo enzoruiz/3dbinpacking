@@ -1,7 +1,7 @@
 # py3dbp: 3D bin packing for Python
 
 [![CI](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml/badge.svg)](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/py3dbp)](https://pypi.org/project/py3dbp/)
+[![PyPI](https://img.shields.io/badge/pypi-v2.1.0-blue)](https://pypi.org/project/py3dbp/)
 [![Python versions](https://img.shields.io/pypi/pyversions/py3dbp)](https://pypi.org/project/py3dbp/)
 
 You have some items and some boxes. py3dbp tells you which boxes to use and where to put each item, and shows it to you in 3D.
@@ -9,7 +9,8 @@ You have some items and some boxes. py3dbp tells you which boxes to use and wher
 ![A box that is filled step by step, and then turns](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/step-by-step.gif)
 
 - **Fewer or cheaper boxes.** It looks for the packing that costs you less.
-- **Real rules.** Weight limits, fragile items, items that stay upright, and nothing in the air.
+- **Real rules.** Weight limits, fragile items, items that stay upright, nothing in the air, and items that go together or apart.
+- **Real bins.** Shelves, room to walk, and what is already inside.
 - **Results you can trust.** Each one is checked before you get it, and you know if it is proved to be the best.
 - **Easy to see.** One web page shows where everything goes, also to people who do not use Python.
 

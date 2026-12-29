@@ -680,7 +680,8 @@
     send(frame, lines, 3);
     const crossed = listZones();
     send(zones, crossed.flatMap((zone) => zone.lines.flat(2)), 3);
-    zones.weak = crossed.filter((zone) => !zone.isStrong).length * 48; // 24 lines each
+    const weak = crossed.filter((zone) => !zone.isStrong);
+    zones.weak = weak.flatMap((zone) => zone.lines.flat()).length;
     needsBoxes = false;
   }
 
@@ -985,7 +986,7 @@
     );
     let found = -1;
     let nearest = Infinity;
-    let isZone = true; // what is behind a zone is easier to want than the zone
+    let isFoundZone = true; // a solid box always wins over a zone, also from behind
     boxes.forEach((box, n) => {
       if (!isShown(n)) return;
       let [enter, leave] = [0, Infinity];
@@ -999,11 +1000,13 @@
         enter = Math.max(enter, Math.min(a, b));
         leave = Math.min(leave, Math.max(a, b));
       }
-      const isEmpty = getKind(n) === "zone";
-      if (enter < leave && (isEmpty === isZone ? enter < nearest : isZone)) {
+      if (enter >= leave) return;
+      const isZone = getKind(n) === "zone";
+      const isBetter = isZone === isFoundZone ? enter < nearest : isFoundZone;
+      if (isBetter) {
         nearest = enter;
         found = n;
-        isZone = isEmpty;
+        isFoundZone = isZone;
       }
     });
     return found;

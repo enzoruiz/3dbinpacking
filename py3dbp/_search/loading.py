@@ -54,6 +54,7 @@ class Loading:
         "smallest",
         "spaces",
         "used_volume",
+        "_has_shelf_limits",
         "_levels",
         "_weights_left",
         "weight_left",
@@ -75,6 +76,7 @@ class Loading:
         self.weight_left = kind.max_weight  # None without a limit
         self._levels = kind.levels
         self._weights_left = [level.max_weight for level in kind.levels]
+        self._has_shelf_limits = any(n is not None for n in self._weights_left)
         self.blocks: list[Block] = []
         self.smallest = smallest
         self._problem = problem
@@ -105,6 +107,8 @@ class Loading:
 
     def get_weight_left(self, y: int) -> int | None:
         """Return the weight that can go at a height, or None without a limit."""
+        if not self._has_shelf_limits:
+            return self.weight_left
         on_shelf = self._weights_left[self._find_level(y)]
         if on_shelf is None or self.weight_left is None:
             return self.weight_left if on_shelf is None else on_shelf
@@ -142,10 +146,11 @@ class Loading:
         self.used_volume += count * self._boxes[box].volume
         if self.weight_left is not None:
             self.weight_left -= weight
-        level = self._find_level(y)
-        on_shelf = self._weights_left[level]
-        if on_shelf is not None:
-            self._weights_left[level] = on_shelf - weight
+        if self._has_shelf_limits:
+            level = self._find_level(y)
+            on_shelf = self._weights_left[level]
+            if on_shelf is not None:
+                self._weights_left[level] = on_shelf - weight
         group = self._boxes[box].group
         if group is not None:
             self._refused |= self._problem.rivals[group]

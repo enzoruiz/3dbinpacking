@@ -636,7 +636,9 @@ class _Improvement:
     def start(self, plan: Plan) -> None:
         for load in plan:
             blocks = find_blocks(self._problem, load)
-            self._loadings.append(self._refill(load.container, blocks, self._left))
+            loading = self._refill(load.container, blocks, self._left)
+            if loading.blocks:  # it can refuse all that the exhaustive search placed
+                self._loadings.append(loading)
             for block in blocks:
                 self._left[block.box] -= block.boxes
         self.best = self._loadings
