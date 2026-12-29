@@ -2,7 +2,7 @@
 
 A short summary of what each version brings. Newest first.
 
-## 2.0.0 (not released yet)
+## 2.0.0 (2026-12-29)
 
 A new version, written again from the start. Every result is checked before you get it.
 
