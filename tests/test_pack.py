@@ -11,10 +11,13 @@ from py3dbp import (
     Bin,
     Goal,
     Item,
+    PackingError,
     Rotation,
     find_problems,
     pack,
 )
+from py3dbp._search.bounds import Bounds
+from py3dbp._search.problem import Load, Placed
 
 
 def cube(name, side=1, weight=0, **options):
@@ -131,16 +134,25 @@ def test_only_the_allowed_rotations_are_used():
 
 
 def test_min_support_keeps_items_from_floating():
-    # Only a table shape fits, and its top rests on half of its base.
+    # Nothing can be above the top, so it goes on the leg, which holds half of it.
     items = [
         Item("leg", 1, 1, 1),
-        Item("top", 2, 1, 1, rotations=[Rotation.WHD]),
+        Item("top", 2, 1, 1, rotations=[Rotation.WHD], stackable=False),
     ]
     bins = [Bin("box", 2, 2, 1)]
-    assert pack(items, bins, min_support=1).is_complete  # the leg goes on the top
-    items[0] = Item("leg", 1, 1, 1, stackable=False)
-    items[1] = Item("top", 2, 1, 1, rotations=[Rotation.WHD], stackable=False)
-    assert not pack(items, bins, min_support=0.5).is_complete
+    assert pack(items, bins).is_complete
+    assert pack(items, bins, min_support=0.5).is_complete
+    assert not pack(items, bins, min_support=0.51).is_complete
+
+
+def test_a_wrong_result_is_never_returned(monkeypatch):
+    def solve_badly(problem, time_limit):
+        both = tuple(Placed(0, 0, 0, 0, 1, 1, 1) for _ in range(2))
+        return (Load(0, both),), Bounds(volume=2, cost=1)
+
+    monkeypatch.setattr("py3dbp.packing.solve", solve_badly)
+    with pytest.raises(PackingError, match="overlaps"):
+        pack([cube("a"), cube("b")], [Bin("box", 2, 2, 2)])
 
 
 @pytest.mark.parametrize("value", [-0.1, 1.1, "x", float("nan")])
@@ -251,7 +263,7 @@ def test_no_bound_contradicts_a_plan_that_exists(seed):
         size = pieces.pop(rng.randrange(len(pieces)))
         axis = rng.randrange(3)
         cut = rng.randint(1, max(1, size[axis] - 1))
-        for part in {cut, size[axis] - cut} if cut * 2 != size[axis] else (cut, cut):
+        for part in (cut, size[axis] - cut):
             if part:
                 pieces.append((*size[:axis], part, *size[axis + 1 :]))
     items = [

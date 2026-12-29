@@ -29,7 +29,7 @@ The first run downloads the known cases to `benchmarks/data`. Some lines of thpa
 
 ## 2.0 and 1.4.1
 
-Up to 50 cases of each group. 1.4.1 uses `bigger_first=True, distribute_items=True`, its best options.
+Up to 50 cases of each group. cut-1000 is not here, because 1.4.1 needs too long for it. 1.4.1 uses `bigger_first=True, distribute_items=True`, its best options.
 
 - **Fullest bin**: how full the fullest bin is, on average. Higher is better.
 - **Cost**: the total cost of the used bins, on average. It is the number of bins, except in the ship groups. Lower is better.

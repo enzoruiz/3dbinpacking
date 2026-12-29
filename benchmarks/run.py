@@ -150,6 +150,9 @@ def main() -> None:
     if unknown := set(arguments.groups) - set(GROUPS):
         parser.error(f"unknown groups: {', '.join(sorted(unknown))}")
 
+    if arguments.old and arguments.time_limit:
+        parser.error("1.x has no time limit")
+
     if arguments.old:
         run = partial(measure_old, folder=arguments.old)
     else:

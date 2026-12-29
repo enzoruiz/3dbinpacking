@@ -49,7 +49,11 @@ class First(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Rule:
-    """One way to build a plan."""
+    """One way to build a plan.
+
+    When boxes go first, Fit.ROOM takes the first space in the order, Order.CORNER is
+    the same as Order.LOW_DEEP, and axes and skipped are not used.
+    """
 
     order: Order = Order.CORNER
     fit: Fit = Fit.ROOM
@@ -222,6 +226,8 @@ class _Builder:
         self.rng = rng
         self.spent: float = 0
         self._has_physics = problem.has_physics
+        # The units of each step come from measuring it. If they are not right the
+        # results are still correct, but the time without a limit is not as expected.
         # What it costs to compare a new box with one that is already placed.
         self._check_cost = 0.15
         if problem.min_support:
@@ -600,11 +606,11 @@ class _Improvement:
         order = Order.CORNER
         if random.random() < 0.5:
             order = random.choice(tuple(Order))
-        width, height, depth = random.sample(range(3), 3)
+        first, second, third = random.sample(range(3), 3)
         return Rule(
             order,
             Fit.GAPS if random.random() < 0.05 else Fit.ROOM,
-            (width, height, depth),
+            (first, second, third),
             random.choice(tuple(First)) if random.random() < 0.1 else None,
             random.random() < 0.5,
             random.choice((0, SCALE // 10, SCALE // 3)),
