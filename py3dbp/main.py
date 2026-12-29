@@ -1,7 +1,7 @@
 from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from copy import copy
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from .auxiliary_methods import (
@@ -345,11 +345,22 @@ class Bin:
         self.items.append(item)
         return True
 
+    def _get_exact_weight(self) -> Decimal:
+        """Return the total weight without rounding it to number_of_decimals.
+
+        Items placed by hand can have more decimals than the bin.
+        """
+        exact = copy(self)
+        exact.number_of_decimals = max(
+            self.number_of_decimals, EXACT_NUMBER_OF_DECIMALS
+        )
+        with localcontext(prec=60):  # room for large weights with that many decimals
+            return to_decimal(exact.get_total_weight())
+
     def _exact_copy(self) -> "Bin":
         exact = copy(self)
         for field in ("width", "height", "depth", "max_weight"):
             setattr(exact, field, to_decimal(getattr(self, field)))
-        exact.number_of_decimals = EXACT_NUMBER_OF_DECIMALS  # for the total weight
         exact.items = [copy(item) for item in self.items]
         for item in exact.items:
             item._make_exact()
@@ -392,7 +403,7 @@ class Bin:
             if not self._respects_stacking(item):
                 continue
 
-            weight = to_decimal(self.get_total_weight()) + to_decimal(item.weight)
+            weight = self._get_exact_weight() + to_decimal(item.weight)
             if weight > to_decimal(self.max_weight):
                 break
 

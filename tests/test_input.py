@@ -55,12 +55,12 @@ def test_items_and_bins_without_weight_are_valid():
     assert [item.name for item in bin.items] == ["a"]
 
 
-def pack(bin, *items):
+def pack(bin, *items, **options):
     packer = Packer()
     packer.add_bin(bin)
     for item in items:
         packer.add_item(item)
-    packer.pack()
+    packer.pack(**options)
     return packer
 
 
@@ -175,3 +175,22 @@ def test_weight_limit_is_exact_before_packing(first, second, fits):
     assert bin.put_item(Item("a", 1, 1, 1, first), [0, 0, 0])
 
     assert bin.put_item(Item("b", 1, 1, 1, second), [1, 0, 0]) is fits
+
+
+@pytest.mark.parametrize(
+    ("by_hand", "packed", "fits"), [(5.4, 5, False), (5.6, 4, True), (5, 5, True)]
+)
+def test_weight_limit_is_exact_next_to_an_item_placed_by_hand(by_hand, packed, fits):
+    bin = Bin("bin", 9, 9, 9, 10)
+    assert bin.put_item(Item("by hand", 1, 1, 1, by_hand), [0, 0, 0])
+    pack(bin, Item("packed", 1, 1, 1, packed), number_of_decimals=0)
+
+    assert len(bin.items) == (2 if fits else 1)
+    assert len(bin.unfitted_items) == (0 if fits else 1)
+
+
+def test_very_large_weights_can_be_packed():
+    bin = Bin("bin", 9, 9, 9, 10**20)
+    pack(bin, Item("a", 1, 1, 1, 10**20))
+
+    assert len(bin.items) == 1
