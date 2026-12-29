@@ -51,6 +51,13 @@ Item(name, width, height, depth, weight, allowed_rotations=RotationType.UPRIGHT)
 Item(name, width, height, depth, weight, allowed_rotations=[RotationType.RT_WHD])   # NO ROTATION
 ```
 
+Protect fragile items. These limits also apply to `put_item()`.
+```
+Item(name, width, height, depth, weight, stackable=False)           # NOTHING ABOVE IT, NOT EVEN WITH A GAP
+Item(name, width, height, depth, weight, max_weight_on_top=20)      # HOLDS UP TO 20, COUNTING THE WHOLE STACK
+```
+An item that rests on several others splits its weight among them, by contact area. An item that floats puts no weight on others, so use `max_weight_on_top` together with `min_support` (see below).
+
 Choose what goes first, for bins and items separately: `"smaller_first"`, `"bigger_first"` or `"unchanged"` (keep the order of the list).
 ```
 packer.pack(bin_order="smaller_first", item_order="bigger_first")
@@ -138,7 +145,7 @@ for b in packer.bins:
 
 ## Known Limitations
 
-- Sizes and weights are rounded to `number_of_decimals`: items up and bins down, so an accepted item always fits. Items that you place with `put_item()` are not rounded. If your sizes have more than 3 decimals and must fit exactly, raise `number_of_decimals` in the first call to `pack()`: rounding changes the `Bin` and `Item` objects.
+- Sizes and weights are rounded to `number_of_decimals`: items up, and bins and `max_weight_on_top` down, so an accepted item always fits. Items that you place with `put_item()` are not rounded. If your sizes have more than 3 decimals and must fit exactly, raise `number_of_decimals` in the first call to `pack()`: rounding changes the `Bin` and `Item` objects.
 - To keep the positions of an earlier result, create new `Item` objects before you pack into other bins. Packing the same objects again overwrites the positions in the last bin.
 - Items can be placed without support, unless you use `min_support`. With it, fewer items may fit.
 - The packing is a fast approximation, not the optimal one. `bigger_first=True` usually fills bins better.

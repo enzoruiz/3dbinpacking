@@ -55,3 +55,26 @@ def test_reports_missing_support():
     assert (get_support(bin, base), get_support(bin, top)) == (1, 0.75)
     assert find_problems(bin, min_support=0.75) == []
     assert find_problems(bin, min_support=0.8) == ["top is not supported"]
+
+
+def test_reports_items_above_a_non_stackable_one():
+    lamp = placed("lamp", (2, 1, 2), [0, 0, 0])
+    lamp.stackable = False
+    beside = placed("beside", (2, 1, 2), [2, 1, 0])
+    assert find_problems(bin_with(lamp, beside)) == []
+
+    above = placed("above", (2, 1, 2), [1, 2, 1])
+    assert find_problems(bin_with(lamp, above)) == ["above is above lamp"]
+
+
+def test_reports_too_much_weight_on_top():
+    box = placed("box", (3, 1, 4), [0, 0, 0])
+    side = placed("side", (1, 1, 4), [3, 0, 0])
+    middle = placed("middle", (4, 1, 4), [0, 1, 0], 2)
+    top = placed("top", (4, 1, 4), [0, 2, 0], 2)
+    bin = bin_with(box, side, middle, top)
+
+    box.max_weight_on_top = 3
+    assert find_problems(bin) == []
+    box.max_weight_on_top = 2
+    assert find_problems(bin) == ["box holds too much weight"]

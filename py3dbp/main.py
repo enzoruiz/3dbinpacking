@@ -1,3 +1,4 @@
+from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from copy import copy
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
@@ -42,6 +43,8 @@ def multiply_sizes(box: "Item | Bin") -> Decimal:
 
 class Item:
     allowed_rotations: Sequence[int] = RotationType.ALL
+    stackable = True
+    max_weight_on_top: Any = None
 
     def __init__(
         self,
@@ -51,7 +54,15 @@ class Item:
         depth: Number,
         weight: Number,
         allowed_rotations: Iterable[int] = RotationType.ALL,
+        *,
+        stackable: bool = True,
+        max_weight_on_top: Number | None = None,
     ) -> None:
+        """Describe one item.
+
+        With stackable=False, nothing can be above it, not even with a gap.
+        max_weight_on_top limits the weight it holds, counting the whole stack.
+        """
         rotations = list(allowed_rotations)
         if not rotations or any(r not in RotationType.ALL for r in rotations):
             raise ValueError(
@@ -61,6 +72,8 @@ class Item:
         for field, size in (("width", width), ("height", height), ("depth", depth)):
             check_number(name, field, size)
         check_number(name, "weight", weight, allow_zero=True)
+        if max_weight_on_top is not None:
+            check_number(name, "max_weight_on_top", max_weight_on_top, allow_zero=True)
 
         self.name = name
         self.width: Any = width
@@ -68,6 +81,8 @@ class Item:
         self.depth: Any = depth
         self.weight: Any = weight
         self.allowed_rotations = rotations
+        self.stackable = stackable
+        self.max_weight_on_top = max_weight_on_top
         self.rotation_type = 0
         self.position: list[Any] = list(START_POSITION)
         self.number_of_decimals = DEFAULT_NUMBER_OF_DECIMALS
@@ -78,6 +93,10 @@ class Item:
         self.height = round_input(self.height, number_of_decimals, ROUND_CEILING)
         self.depth = round_input(self.depth, number_of_decimals, ROUND_CEILING)
         self.weight = round_input(self.weight, number_of_decimals, ROUND_CEILING)
+        if self.max_weight_on_top is not None:
+            self.max_weight_on_top = round_input(
+                self.max_weight_on_top, number_of_decimals, ROUND_FLOOR
+            )
         self.number_of_decimals = number_of_decimals
 
     def string(self) -> str:
@@ -116,14 +135,20 @@ class Item:
         return dimension
 
     def _is_exact(self) -> bool:
-        numbers = (self.width, self.height, self.depth, self.weight)
+        numbers = (
+            self.width,
+            self.height,
+            self.depth,
+            self.weight,
+            self.max_weight_on_top,
+        )
         return not any(needs_decimal(number) for number in numbers)
 
     def _make_exact(self) -> None:
         """Make the item compatible with a packed bin, without rounding it."""
-        self.width, self.height, self.depth, self.weight = to_exact(
-            (self.width, self.height, self.depth, self.weight)
-        )
+        for field in ("width", "height", "depth", "weight", "max_weight_on_top"):
+            (value,) = to_exact([getattr(self, field)])
+            setattr(self, field, value)
         self.position = to_exact(self.position)
 
     def _describe(self) -> dict[str, Any]:
@@ -147,6 +172,52 @@ class Item:
             "rotation_type": self.rotation_type,
             "dimensions": [float(value) for value in self.get_dimension()],
         }
+
+
+def get_top(item: Item) -> Any:
+    return item.position[Axis.HEIGHT] + item.get_dimension()[Axis.HEIGHT]
+
+
+def get_weights_on_top(items: list[Item]) -> dict[int, Decimal]:
+    """Return the weight that each item holds, by its id.
+
+    An item passes its weight, and what it holds, to the items right below it. Each
+    one gets a part in proportion to the area they share.
+    """
+    weights = {id(item): Decimal(0) for item in items}
+    by_top = sorted(items, key=get_top)
+    tops = [get_top(item) for item in by_top]
+
+    # From top to bottom, so that each item already has everything it holds.
+    for item in sorted(items, key=lambda i: i.position[Axis.HEIGHT], reverse=True):
+        position, dimension = item.position, item.get_dimension()
+        if position[Axis.HEIGHT] == 0:
+            continue
+
+        areas = []
+        height = position[Axis.HEIGHT]
+        noise = abs(height) * FLOAT_NOISE
+        for n in range(bisect_left(tops, height - noise), len(tops)):
+            if not is_same_height(tops[n], height):
+                break
+
+            below = by_top[n]
+            area = get_shared_base(
+                below.position, below.get_dimension(), position, dimension
+            )
+            areas.append((below, to_decimal(area)))
+
+        total_area = sum((area for _, area in areas), Decimal(0))
+        weight = weights[id(item)] + to_decimal(item.weight)
+        for below, area in areas:
+            if area:
+                weights[id(below)] += weight * area / total_area
+
+    return weights
+
+
+def holds_too_much(item: Item, weight: Decimal) -> bool:
+    return weight > to_decimal(item.max_weight_on_top) * (1 + FLOAT_NOISE)
 
 
 class Bin:
@@ -309,6 +380,9 @@ class Bin:
             if self._min_support and not self._has_support(item):
                 continue
 
+            if not self._respects_stacking(item):
+                continue
+
             weight = to_decimal(self.get_total_weight()) + to_decimal(item.weight)
             if weight > to_decimal(self.max_weight):
                 break
@@ -336,6 +410,32 @@ class Bin:
 
         base = dimension[Axis.WIDTH] * dimension[Axis.DEPTH]
         return bool(supported >= base * (self._min_support - FLOAT_NOISE))
+
+    def _respects_stacking(self, item: Item) -> bool:
+        """Tell if an item can be added without breaking the limits of any item."""
+        everything = [*self.items, item]
+        if not all(other.stackable for other in everything):
+            position, dimension = item.position, item.get_dimension()
+            for placed in self.items:
+                size = placed.get_dimension()
+                if get_shared_base(placed.position, size, position, dimension):
+                    is_above = position[Axis.HEIGHT] > placed.position[Axis.HEIGHT]
+                    if not (placed if is_above else item).stackable:
+                        return False
+
+        limited = [i for i in everything if i.max_weight_on_top is not None]
+        if not limited:
+            return True
+
+        weights = get_weights_on_top(everything)
+        too_heavy = [i for i in limited if holds_too_much(i, weights[id(i)])]
+        if not too_heavy:
+            return True
+
+        # A change made by hand can leave an item over its limit. That only matters
+        # here if the new item makes it worse.
+        before = get_weights_on_top(self.items)
+        return all(weights[id(i)] <= before.get(id(i), 0) for i in too_heavy)
 
     def _clear_packed_items(self) -> None:
         """Undo the previous pack(), keeping items placed directly with put_item()."""
