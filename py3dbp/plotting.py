@@ -3,10 +3,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
-    from .main import Bin
+    from .result import PackedBin
 
 
-def plot_bin(bin: "Bin") -> "Figure":
+def plot_bin(packed: "PackedBin") -> "Figure":
     """Draw a bin and its items with matplotlib, which is an optional dependency."""
     try:
         import matplotlib
@@ -17,6 +17,7 @@ def plot_bin(bin: "Bin") -> "Figure":
         ) from error
 
     # matplotlib draws its third axis up, so the height goes last.
+    bin = packed.bin
     width, height, depth = float(bin.width), float(bin.height), float(bin.depth)
     colors = matplotlib.colormaps["tab20"].colors  # type: ignore[attr-defined]
 
@@ -26,15 +27,15 @@ def plot_bin(bin: "Bin") -> "Figure":
     axes.computed_zorder = False  # so the names stay in front of the boxes
 
     boxes = []
-    for item in bin.items:
-        x, z, y = map(float, item.position)
-        dx, dz, dy = map(float, item.get_dimension())
+    for placement in packed.placements:
+        x, z, y = map(float, placement.position)
+        dx, dz, dy = map(float, placement.size)
         boxes.append((x, y, z, dx, dy, dz))
         axes.text(
             x + dx / 2,
             y + dy / 2,
             z + dz / 2,
-            item.name,
+            placement.item.name,
             ha="center",
             va="center",
             fontsize="small",
