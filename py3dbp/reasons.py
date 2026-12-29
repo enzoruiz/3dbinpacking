@@ -4,7 +4,7 @@ from enum import Enum
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from .models import Bin, Item, Space
+from .models import Bin, Item, Space, find_on_shelf
 
 if TYPE_CHECKING:
     from .result import PackingResult
@@ -20,7 +20,7 @@ class Reason(Enum):
     NO_BINS = "there are no bins"
     NOT_ALLOWED = "none of its bins was given"
     DOES_NOT_FIT = "it does not fit in any bin, even alone"
-    TOO_HEAVY = "it is too heavy for every bin"
+    TOO_HEAVY = "it is too heavy for every place where it fits"
     GROUP = "no room was found for its whole group"
     NO_ROOM = "no room was found for it"
 
@@ -86,14 +86,8 @@ def _get_rooms(bin: Bin) -> list[_Room]:
         below = [s for s in bin.shelves if s.height < floor]
         shelf = max(below, key=lambda shelf: shelf.height, default=None)
         if shelf is not None and shelf.max_weight is not None:
-            ceiling = min(
-                (s.height for s in bin.shelves if s.height >= floor), default=None
-            )
             on_it = (
-                Fraction(p.item.weight)
-                for p in bin.fixed
-                if p.position[1] > shelf.height
-                and (ceiling is None or p.position[1] < ceiling)
+                Fraction(p.item.weight) for p in find_on_shelf(bin, shelf, bin.fixed)
             )
             limits.append(Fraction(shelf.max_weight) - sum(on_it))
         rooms.append((space, min(limits, default=None)))

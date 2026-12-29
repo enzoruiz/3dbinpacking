@@ -676,6 +676,16 @@ def test_the_data_of_what_is_in_the_bin():
     assert read_data(SCENE.to_html())["bins"][0]["extras"] == []
 
 
+def test_each_shelf_has_only_the_weight_that_is_on_it():
+    shelves = [Shelf(6, 1), Shelf(2, 1)]
+    fixed = [put(Item("fixed", 1, 1, 1, 5), 9, 3, 9)]
+    crate = Bin("crate", 10, 10, 10, shelves=shelves, fixed=fixed)
+    new = [put(Item(f"{y}", 1, 1, 1, w), 0, y, 0) for y, w in ((0, 1), (3, 2), (7, 4))]
+    (packed,) = read_data(PackedBin(crate, tuple(new)).to_html())["bins"]
+    weights = {one["name"]: one["weight"] for one in packed["extras"][1:]}
+    assert weights == {"Shelf at 6": "4", "Shelf at 2": "7"}
+
+
 @needs_chrome
 def test_the_lists_have_what_is_in_the_bin(browser):
     browser.open(FULL.to_html())

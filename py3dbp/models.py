@@ -275,6 +275,15 @@ def read_texts(owner: str, field: str, texts: Iterable[str]) -> tuple[str, ...]:
     return texts
 
 
+def find_on_shelf(
+    bin: Bin, shelf: Shelf, placements: Iterable[Placement]
+) -> list[Placement]:
+    """Return the ones that are over a shelf of the bin and under the next one."""
+    higher = [other.height for other in bin.shelves if other.height > shelf.height]
+    ceiling = min(higher, default=bin.height)
+    return [p for p in placements if shelf.height < p.position[1] < ceiling]
+
+
 def _read_three(owner: str, field: str, values: Iterable[Number]) -> Position:
     numbers = tuple(to_decimal(owner, field, value) for value in values)
     if len(numbers) != 3:

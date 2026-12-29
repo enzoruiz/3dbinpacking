@@ -15,7 +15,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
 from ._numbers import add
-from .models import Item, Placement, Shelf, Space
+from .models import Item, Placement, Shelf, Space, find_on_shelf
 from .reasons import Reason
 
 if TYPE_CHECKING:
@@ -128,13 +128,8 @@ def _describe_fixed(placement: Placement) -> dict[str, Any]:
 
 def _describe_shelf(packed: "PackedBin", shelf: Shelf) -> dict[str, Any]:
     bin = packed.bin
-    higher = [other.height for other in bin.shelves if other.height > shelf.height]
-    ceiling = min(higher, default=bin.height)
-    on_it = (
-        placement.item.weight
-        for placement in (*bin.fixed, *packed.placements)
-        if shelf.height < placement.position[1] < ceiling
-    )
+    everything = (*bin.fixed, *packed.placements)
+    on_it = (p.item.weight for p in find_on_shelf(bin, shelf, everything))
     zero, limit = Decimal(0), shelf.max_weight
     return {
         "type": "shelf",

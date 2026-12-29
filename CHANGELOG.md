@@ -10,7 +10,7 @@ Code for 2.0 works as it is.
 - **New:** put shelves in a bin with `shelves=[Shelf(height, thickness, max_weight)]`, and keep a part empty with `blocked=[Space(position, size)]` (#38, #74).
 - **New:** keep items apart or together. Give them a `group`, and use `apart=[("food", "cleaning")]` and `together=["table"]` in `pack()` (#75).
 - **New:** choose the bins of an item with `only_in=["Cold truck"]` (#75).
-- **New:** know why an item has no place with `result.unplaced_reasons` (#76).
+- **New:** know why an item has no place with `result.unplaced_reasons` (#76). `to_dict()` has the name of the reason, such as `"DOES_NOT_FIT"`.
 - **New:** `to_html()` and `plot()` show what was already in the bin, the shelves and the blocked parts (#77).
 
 ## 2.0.0 (2026-12-29)
