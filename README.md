@@ -158,7 +158,7 @@ for b in packer.bins:
 - The packing is a fast approximation, not the optimal one. `bigger_first=True` usually fills bins better.
 
 ## Latest Stable Version
-    py3dbp==1.4.0
+    py3dbp==1.4.1
 
 ## Versioning
 - **1.x**
