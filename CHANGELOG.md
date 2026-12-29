@@ -11,6 +11,7 @@ A new version, written again from the start. Every result is checked before you 
 - **New:** fill one bin as much as possible with `goal=Goal.FILL_BIN`.
 - **New:** `is_optimal` tells you when it is proved that no result is better.
 - **New:** give it more time to find a better result with `time_limit`.
+- **New:** see the whole result in 3D in the browser with `to_html()`. It is one page that you can send to anyone (#65).
 - **New:** see the empty spaces of a bin with `empty_spaces()` (#28).
 - **New:** check a result yourself with `result.check()`.
 - **New:** use the same item or bin many times, for example `[box] * 5`.

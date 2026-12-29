@@ -38,7 +38,7 @@ Changelog = "https://github.com/enzoruiz/3dbinpacking/blob/master/CHANGELOG.md"
 packages = ["py3dbp", "py3dbp._search"]
 
 [tool.setuptools.package-data]
-py3dbp = ["py.typed"]
+py3dbp = ["py.typed", "web/*"]
 
 [dependency-groups]
 dev = ["matplotlib==3.11.2", "mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8"]
