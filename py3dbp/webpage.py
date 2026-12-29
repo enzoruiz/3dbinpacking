@@ -15,6 +15,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
 from .models import Item
+from .reasons import Reason
 
 if TYPE_CHECKING:
     from .result import PackedBin, PackingResult
@@ -29,7 +30,8 @@ def make_result_page(result: "PackingResult") -> str:
         "costBound": _write(result.cost_bound),
         "isOptimal": result.is_optimal,
     }
-    unplaced = Counter(map(_get_kind, result.unplaced))
+    reasons = result.unplaced_reasons
+    unplaced = Counter((_get_kind(item), reasons[item]) for item in result.unplaced)
     return _make_page("Packing result", result.bins, summary, unplaced)
 
 
@@ -41,7 +43,7 @@ def _make_page(
     title: str,
     bins: Sequence["PackedBin"],
     summary: dict[str, Any] | None,
-    unplaced: Counter[Kind],
+    unplaced: Counter[tuple[Kind, Reason]],
 ) -> str:
     kinds: dict[Kind, int] = {}
     for packed in bins:
@@ -54,7 +56,8 @@ def _make_page(
         "kinds": [_describe_kind(kind) for kind in kinds],
         "bins": [_describe_bin(packed, kinds) for packed in bins],
         "unplaced": [
-            {**_describe_kind(kind), "count": count} for kind, count in unplaced.items()
+            {**_describe_kind(kind), "count": count, "reason": reason.value}
+            for (kind, reason), count in unplaced.items()
         ],
     }
 

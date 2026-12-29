@@ -250,6 +250,23 @@ print(f"{len(result.bins[0].placements)} mugs in, {len(result.unplaced)} out")
 
 If you give it several boxes, it uses only the one where the most volume fits.
 
+### Know why an item has no place
+
+```python
+sofa = Item("Sofa", 200, 80, 90)
+result = pack([sofa] + [mug] * 13, [small])
+
+for item, reason in result.unplaced_reasons.items():
+    print(f"{item.name}: {reason.value}")
+```
+
+```text
+Sofa: it does not fit in any bin, even alone
+Mug: no room was found for it
+```
+
+The last one says only that no room was found. With `result.is_optimal`, you know that no other packing places more.
+
 ### Look for a better result
 
 `pack()` usually answers in less than half a second. With `time_limit`, it uses up to that many seconds to find something better, or to prove that there is nothing better.
@@ -281,6 +298,7 @@ text = json.dumps(result.to_dict())
 | --- | --- |
 | `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume` and `total_weight`. The last three count what was already in it |
 | `result.unplaced` | The items without a place |
+| `result.unplaced_reasons` | Why each of them has no place |
 | `result.is_complete` | `True` if every item has a place |
 | `result.bins_used`, `result.cost`, `result.placed_volume` | The totals |
 | `result.is_optimal` | `True` if it is proved that nothing is better |

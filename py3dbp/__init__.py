@@ -11,5 +11,6 @@ from .models import Shelf as Shelf
 from .models import Space as Space
 from .packing import PackingError as PackingError
 from .packing import pack as pack
+from .reasons import Reason as Reason
 from .result import PackedBin as PackedBin
 from .result import PackingResult as PackingResult

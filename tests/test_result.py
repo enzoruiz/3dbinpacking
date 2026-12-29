@@ -244,6 +244,7 @@ def test_to_dict_gives_plain_values():
                 "max_weight_on_top": 1.5,
                 "group": None,
                 "only_in": None,
+                "reason": "DOES_NOT_FIT",
             }
         ],
     }

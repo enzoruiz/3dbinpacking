@@ -91,7 +91,7 @@
 
     for (const item of data.unplaced) {
       const row = make("li", item.count + TIMES + item.name + " ");
-      row.append(make("small", item.size.join(TIMES)));
+      row.append(make("small", item.size.join(TIMES) + " \u00b7 " + item.reason));
       get("unplaced-list").append(row);
     }
     get("unplaced").hidden = !left;

@@ -124,9 +124,9 @@ def test_the_data_of_a_result():
     assert [kind["name"] for kind in data["kinds"]] == ["high", "front", "low"]
     assert data["bins"][1]["items"][0][0] == 2
     assert data["bins"][1]["maxWeight"] is None
-    assert [(one["name"], one["count"]) for one in data["unplaced"]] == [
-        ("left", 2),
-        ("low", 1),
+    assert [(o["name"], o["count"], o["reason"]) for o in data["unplaced"]] == [
+        ("left", 2, "no room was found for it"),
+        ("low", 1, "no room was found for it"),
     ]
 
 
@@ -272,7 +272,9 @@ def test_the_texts_of_the_page(browser):
     assert browser.text("#bin-data") == (
         "10 × 10 × 10 · 25.6% full · 3 items · weight 6 of 20"
     )
-    assert browser.text("#unplaced-list") == "2 × left 9 × 9 × 9"
+    assert browser.text("#unplaced-list") == (
+        "2 × left 9 × 9 × 9 · no room was found for it"
+    )
     assert browser.text("#item-list").splitlines()[:3] == [
         "1. low",
         "at 0, 0, 0",
