@@ -66,6 +66,28 @@ def make_shipment(number: int, seed: int) -> Case:
     return Case(f"{number} items, seed {seed}", items, bins)
 
 
+def make_fragile(number: int, seed: int) -> Case:
+    """More items than fit in one bin, with limits on what goes on top of them."""
+    random = Random(seed)
+    items = [
+        Item(
+            f"item {n}",
+            *(random.randint(10, 60) for _ in range(3)),
+            random.randint(1, 30),
+            stackable=random.random() > 0.1,
+            max_weight_on_top=random.choice((None, 20, 100)),
+        )
+        for n in range(number)
+    ]
+    return Case(
+        f"{number} items, seed {seed}",
+        items,
+        [Bin("bin", 150, 200, 150)],
+        Goal.FILL_BIN,
+        {"min_support": 0.8},
+    )
+
+
 def read_or_library(file: str) -> Iterator[Case]:
     """Read a thpack file, and download it the first time."""
     path = DATA / f"{file}.txt"
@@ -119,6 +141,8 @@ GROUPS: dict[str, Callable[[int], list[Case]]] = {
     "cut-50-support": lambda number: [
         make_perfect_cut(50, seed, min_support=0.8) for seed in range(number)
     ],
+    "fragile-200": lambda number: [make_fragile(200, seed) for seed in range(number)],
+    "fragile-400": lambda number: [make_fragile(400, seed) for seed in range(number)],
     "ship-20": lambda number: [make_shipment(20, seed) for seed in range(number)],
     "ship-80": lambda number: [make_shipment(80, seed) for seed in range(number)],
     **{f"thpack{n}": read_first(f"thpack{n}") for n in range(1, 10)},

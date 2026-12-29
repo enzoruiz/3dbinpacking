@@ -21,6 +21,7 @@ python benchmarks/run.py --old old
 
 - **cut-N**: a bin cut at random into N items, so the best result is always one full bin. It is hard to find: the items fit in only a few ways. `cut-50-support` also uses `min_support=0.8`.
 - **ship-N**: N different items with a weight, and three kinds of bins, each with its cost and its weight limit.
+- **fragile-N**: N different items, more than fit in one bin, with `min_support=0.8`, some items with `stackable=False` and most with `max_weight_on_top`.
 - **thpack1 to thpack8**: known cases from [OR-Library](https://people.brunel.ac.uk/~mastjjb/jeb/orlib/thpackinfo.html), with one container and more items than fit. The best possible fill is not known.
 - **thpack9**: known cases with many equal containers. The goal is to use the fewest.
 
@@ -43,6 +44,8 @@ Up to 50 cases of each group. 1.4.1 uses `bigger_first=True, distribute_items=Tr
 | cut-200 | 79.7% | 87.6% | 2.00 | 2.00 | 1.53 s | 0.25 s | 0 of 50 |
 | cut-400 | 82.0% | 89.5% | 2.00 | 2.00 | 14.66 s | 0.23 s | 0 of 50 |
 | cut-50-support | 65.5% | 77.0% | 2.00 | 2.00 | 0.04 s | 0.17 s | 0 of 50 |
+| fragile-200 | 62.4% | 73.1% | 1.00 | 1.00 | 0.46 s | 0.39 s | 0 of 50 |
+| fragile-400 | 64.9% | 77.4% | 1.00 | 1.00 | 0.66 s | 0.40 s | 0 of 50 |
 | ship-20 | 71.3% | 78.5% | 22.12 | 15.28 | 0.00 s | 0.10 s | 23 of 50 |
 | ship-80 | 91.4% | 94.4% | 57.12 | 50.76 | 0.07 s | 0.16 s | 0 of 50 |
 | thpack1 | 81.9% | 93.1% | 1.00 | 1.00 | 0.99 s | 0.08 s | 0 of 50 |
@@ -57,9 +60,9 @@ Up to 50 cases of each group. 1.4.1 uses `bigger_first=True, distribute_items=Tr
 
 What this shows:
 
-- 2.0 fills the bins more and costs less, or the same, in every group.
+- 2.0 fills the bins more and costs less, or the same, on average in every group. In a single case, 1.4.1 can still be better.
 - With up to 50 items, and in ship-80, 1.4.1 is faster. 2.0 uses about 0.1 or 0.2 seconds to look for something better.
-- In the thpack groups and with 100 items or more in the cut groups, 2.0 is faster. The time of 1.4.1 grows quickly with the number of items.
+- In the thpack and fragile groups, and with 100 items or more in the cut groups, 2.0 is faster. The time of 1.4.1 grows quickly with the number of items.
 - In ship-80, 2.0 uses a few more bins than 1.4.1 (4.18 and 4.08 on average), because they cost less together.
 - With 50 items or more, the perfect cuts still need two bins, and 2.0 does not find the only full one.
 
@@ -76,6 +79,8 @@ What this shows:
 | cut-200 | 87.6% | 2.00 | 0.0 | 0 of 20 | 10.02 s |
 | cut-400 | 89.7% | 2.00 | 0.0 | 0 of 20 | 10.04 s |
 | cut-50-support | 77.0% | 2.00 | 0.0 | 0 of 20 | 10.00 s |
+| fragile-200 | 82.0% | 1.00 | 129.2 | 0 of 20 | 10.01 s |
+| fragile-400 | 86.5% | 1.00 | 332.7 | 0 of 20 | 10.03 s |
 | ship-20 | 82.9% | 15.00 | 0.0 | 15 of 20 | 3.88 s |
 | ship-80 | 93.9% | 50.90 | 0.0 | 0 of 20 | 10.01 s |
 | thpack1 | 94.3% | 1.00 | 9.9 | 0 of 20 | 10.01 s |

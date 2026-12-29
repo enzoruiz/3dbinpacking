@@ -67,7 +67,14 @@ def measure_old(case: Case, folder: str) -> Measure:
     given = {}
     for item in case.items:
         rotations = [list(Rotation).index(rotation) for rotation in item.rotations]
-        copy = old.Item(item.name, *item.size, item.weight, allowed_rotations=rotations)
+        copy = old.Item(
+            item.name,
+            *item.size,
+            item.weight,
+            allowed_rotations=rotations,
+            stackable=item.stackable,
+            max_weight_on_top=item.max_weight_on_top,
+        )
         given[id(copy)] = item
         packer.add_item(copy)
 
