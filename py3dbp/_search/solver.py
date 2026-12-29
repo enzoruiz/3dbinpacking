@@ -11,9 +11,9 @@ from .problem import Plan, Problem
 
 # Without a time limit, each step stops after some work instead of some seconds. So
 # the same input gives the same result on every computer.
-BUILD_UNITS = 1_000_000
-PROOF_UNITS = 300_000
-IMPROVE_UNITS = 1_000_000
+BUILD_UNITS = 100_000
+PROOF_UNITS = 100_000
+IMPROVE_UNITS = 100_000
 
 NO_LIMIT = float("inf")
 
