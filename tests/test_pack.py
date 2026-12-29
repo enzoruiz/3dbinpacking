@@ -238,3 +238,41 @@ def test_a_time_limit_never_makes_the_result_wrong(seed):
 
     assert find_problems(result) == []
     assert result.cost >= result.cost_bound
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_no_bound_contradicts_a_plan_that_exists(seed):
+    """The items come from cutting whole bins, so those bins are enough."""
+    rng = random.Random(seed)
+    number = rng.randint(1, 3)
+    bin = Bin("bin", 0.8, 1, 0.9, cost=2.5)
+    pieces = [(8, 10, 9)] * number
+    for _ in range(rng.randint(2, 12)):
+        size = pieces.pop(rng.randrange(len(pieces)))
+        axis = rng.randrange(3)
+        cut = rng.randint(1, max(1, size[axis] - 1))
+        for part in {cut, size[axis] - cut} if cut * 2 != size[axis] else (cut, cut):
+            if part:
+                pieces.append((*size[:axis], part, *size[axis + 1 :]))
+    items = [
+        Item(str(n), *(Decimal(side) / 10 for side in size))
+        for n, size in enumerate(pieces)
+    ]
+    assert sum(item.volume for item in items) == number * bin.volume
+
+    result = pack(items, [bin] * 5)
+
+    assert result.volume_bound == number * bin.volume
+    assert result.cost_bound == number * bin.cost  # they are full, so never fewer
+    assert not result.is_optimal or result.bins_used == number
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_more_time_is_never_worse(seed):
+    rng = random.Random(seed)
+    items = [Item(str(n), *(rng.randint(2, 9) for _ in range(3))) for n in range(25)]
+    bins = [Bin("small", 12, 10, 10, cost=2), Bin("large", 15, 15, 15, cost=5)] * 9
+    fast, slow = pack(items, bins), pack(items, bins, time_limit=1.5)
+
+    assert slow.placed_volume >= fast.placed_volume
+    assert slow.cost <= fast.cost

@@ -23,27 +23,31 @@ def solve(problem: Problem, time_limit: float | None = None) -> tuple[Plan, Boun
     if not problem.boxes:
         return (), Bounds(0, 0)
 
-    if time_limit is None:
-        build = Budget(BUILD_UNITS)
-        proof = Budget(PROOF_UNITS)
-        rest = Budget(IMPROVE_UNITS)
-    else:
-        start = monotonic()
-        build = Budget(BUILD_UNITS, start + time_limit)
-        proof = Budget(NO_LIMIT, start + time_limit / 2)
-        rest = Budget(NO_LIMIT, start + time_limit)
-
-    plan = build_plans(problem, build)
+    # The quick answer comes first, so more time never gives a worse one.
+    start = monotonic()
+    end = None if time_limit is None else start + time_limit
+    plan = build_plans(problem, Budget(BUILD_UNITS, end))
     bounds = get_bounds(problem, _get_placed_volume(problem, plan))
-    if not _is_proved(problem, plan, bounds):
-        plan, bounds = search(problem, plan, bounds, proof)
-    if not _is_proved(problem, plan, bounds):
-        target = (problem.volume - bounds.volume, bounds.cost)
-        plan = improve(problem, plan, rest, Random(0), target)
+    rounds = [(Budget(PROOF_UNITS, end), Budget(IMPROVE_UNITS, end))]
+    if time_limit is not None:
+        middle = start + time_limit / 2
+        rounds.append((Budget(NO_LIMIT, middle), Budget(NO_LIMIT, end)))
 
-    # What was proved still holds: a plan that places more is one that places enough.
-    last = get_bounds(problem, _get_placed_volume(problem, plan))
-    return plan, Bounds(min(bounds.volume, last.volume), max(bounds.cost, last.cost))
+    for number, (proof, rest) in enumerate(rounds):
+        if not _is_proved(problem, plan, bounds):
+            plan, bounds = search(problem, plan, bounds, proof)
+        if not _is_proved(problem, plan, bounds):
+            target = (problem.volume - bounds.volume, bounds.cost)
+            plan = improve(problem, plan, rest, Random(number), target)
+            bounds = _join(
+                bounds, get_bounds(problem, _get_placed_volume(problem, plan))
+            )
+    return plan, bounds
+
+
+def _join(one: Bounds, other: Bounds) -> Bounds:
+    """What was proved still holds for a plan that places more: it places enough."""
+    return Bounds(min(one.volume, other.volume), max(one.cost, other.cost))
 
 
 def _get_placed_volume(problem: Problem, plan: Plan) -> int:
