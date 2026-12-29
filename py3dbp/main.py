@@ -4,9 +4,13 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any, Literal, get_args
 
 from .auxiliary_methods import (
+    FLOAT_NOISE,
     boxes_overlap,
+    check_fraction,
     check_number,
+    get_shared_base,
     intersect,
+    is_same_height,
     round_input,
     set_to_decimal,
     to_decimal,
@@ -149,6 +153,9 @@ class Bin:
     # The part of items placed by the last pack(). A packer that distributes items
     # shares this list, so it can tell later which ones were still in the bin.
     _packed_items: "list[Item]" = []
+
+    # The supported part of its base that an item needs. Only pack() sets it.
+    _min_support = Decimal(0)
 
     def __init__(
         self,
@@ -299,6 +306,9 @@ class Bin:
             if any(intersect(placed, item) for placed in obstacles):
                 continue
 
+            if self._min_support and not self._has_support(item):
+                continue
+
             weight = to_decimal(self.get_total_weight()) + to_decimal(item.weight)
             if weight > to_decimal(self.max_weight):
                 break
@@ -310,6 +320,22 @@ class Bin:
         item.rotation_type = previous_rotation_type
 
         return False
+
+    def _has_support(self, item: Item) -> bool:
+        """Tell if enough of the base rests on the floor or on items right below it."""
+        position, dimension = item.position, item.get_dimension()
+        if position[Axis.HEIGHT] == 0:
+            return True
+
+        supported = Decimal(0)
+        for placed in self.items:
+            size = placed.get_dimension()
+            top = placed.position[Axis.HEIGHT] + size[Axis.HEIGHT]
+            if is_same_height(top, position[Axis.HEIGHT]):
+                supported += get_shared_base(placed.position, size, position, dimension)
+
+        base = dimension[Axis.WIDTH] * dimension[Axis.DEPTH]
+        return bool(supported >= base * (self._min_support - FLOAT_NOISE))
 
     def _clear_packed_items(self) -> None:
         """Undo the previous pack(), keeping items placed directly with put_item()."""
@@ -455,11 +481,15 @@ class Packer:
         *,
         bin_order: Order | None = None,
         item_order: Order | None = None,
+        min_support: Number = 0,
     ) -> None:
         """Pack the items into the bins.
 
         bin_order and item_order say what goes first. They follow bigger_first unless
         given, and "unchanged" keeps the current order of the list.
+
+        min_support is the part of its base, from 0 to 1, that each item needs to have
+        on the floor or on other items. With 0, items can float.
         """
         default: Order = "bigger_first" if bigger_first else "smaller_first"
         bin_order = default if bin_order is None else bin_order
@@ -469,6 +499,7 @@ class Packer:
                 raise ValueError(
                     f"{option} must be one of {get_args(Order)}, got {order!r}"
                 )
+        support = check_fraction("min_support", min_support)
 
         self._take_back_items(keep_order=item_order == "unchanged")
 
@@ -501,13 +532,13 @@ class Packer:
         bins = list({id(bin): bin for bin in self.bins}.values())
 
         if distribute_items:
-            self._distribute(bins, placed_by_hand)
+            self._distribute(bins, placed_by_hand, support)
             return
 
         fitted = set(placed_by_hand)
         for bin in bins:
             pairs = self._items_for(bin, bin is bins[-1], placed_by_hand)
-            self._pack_items(bin, [item for _, item in pairs])
+            self._pack_items(bin, [item for _, item in pairs], support)
             packed = {id(item) for item in bin._packed_items}
             fitted |= {id(queued) for queued, item in pairs if id(item) in packed}
 
@@ -519,15 +550,19 @@ class Packer:
             else:
                 self.unfit_items.append(item)
 
-    def _pack_items(self, bin: Bin, items: list[Item]) -> None:
+    def _pack_items(self, bin: Bin, items: list[Item], min_support: Decimal) -> None:
         already_in_bin = len(bin.items)
+        bin._min_support = min_support
         try:
             for item in items:
                 self.pack_to_bin(bin, item)
         finally:
+            del bin._min_support  # back to the default, for put_item()
             bin._packed_items = bin.items[already_in_bin:]
 
-    def _distribute(self, bins: list[Bin], placed_by_hand: set[int]) -> None:
+    def _distribute(
+        self, bins: list[Bin], placed_by_hand: set[int], min_support: Decimal
+    ) -> None:
         self.items[:] = [i for i in self.items if id(i) not in placed_by_hand]
         self._distribution_input = self._distribution_leftovers = tuple(self.items)
         placed: set[int] = set()
@@ -536,7 +571,7 @@ class Packer:
             # An item queued twice is still one item, so it goes to one bin.
             pending = [item for item in self.items if id(item) not in placed]
             try:
-                self._pack_items(bin, pending)
+                self._pack_items(bin, pending, min_support)
             finally:
                 # Also after an error, so that the next pack() finds every item.
                 self._distributed = [*self._distributed, (bin, bin._packed_items)]

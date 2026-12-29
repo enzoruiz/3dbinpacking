@@ -5,6 +5,11 @@ if TYPE_CHECKING:
     from .main import Item
 
 
+# Only the 15 reliable digits of a float are used, so two sums that should be equal
+# can differ in the last ones.
+FLOAT_NOISE = Decimal("1e-12")
+
+
 def boxes_overlap(
     position1: list[Any], size1: list[Any], position2: list[Any], size2: list[Any]
 ) -> bool:
@@ -26,6 +31,26 @@ def intersect(item1: "Item", item2: "Item") -> bool:
     return boxes_overlap(
         item1.position, item1.get_dimension(), item2.position, item2.get_dimension()
     )
+
+
+def get_shared_base(
+    position1: list[Any], size1: list[Any], position2: list[Any], size2: list[Any]
+) -> Any:
+    """Return the area that two boxes share when seen from above."""
+    x1, _, z1 = position1
+    x2, _, z2 = position2
+    w1, _, d1 = size1
+    w2, _, d2 = size2
+    right, front = min(x1 + w1, x2 + w2), min(z1 + d1, z2 + d2)
+    width, depth = right - max(x1, x2), front - max(z1, z2)
+    if width <= abs(right) * FLOAT_NOISE or depth <= abs(front) * FLOAT_NOISE:
+        return 0
+
+    return width * depth
+
+
+def is_same_height(height1: Any, height2: Any) -> bool:
+    return bool(abs(height1 - height2) <= abs(height2) * FLOAT_NOISE)
 
 
 def get_limit_number_of_decimals(number_of_decimals: int) -> Decimal:
@@ -68,6 +93,21 @@ def check_number(
         raise ValueError(
             f"{field} of {name!r} must be a finite number, {limit}, got {value!r}"
         )
+
+
+def check_fraction(field: str, value: int | float | str | Decimal) -> Decimal:
+    message = f"{field} must be a number from 0 to 1, got {value!r}"
+    try:
+        number = to_decimal(value)
+    except TypeError:
+        raise TypeError(message) from None
+    except (InvalidOperation, ValueError):
+        raise ValueError(message) from None
+
+    if not number.is_finite() or not 0 <= number <= 1:
+        raise ValueError(message)
+
+    return number
 
 
 def round_input(

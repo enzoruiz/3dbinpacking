@@ -56,6 +56,12 @@ Choose what goes first, for bins and items separately: `"smaller_first"`, `"bigg
 packer.pack(bin_order="smaller_first", item_order="bigger_first")
 ```
 
+Keep items from floating. `min_support` is the part of its base, from 0 to 1, that each item needs to have on the floor or on other items. The default is 0: items can float. The vertical axis is the height.
+```
+packer.pack(min_support=0.8)    # AT LEAST 80% OF THE BASE IS SUPPORTED
+```
+Items that you place with `put_item()` are not checked.
+
 After packing:
 ```
 packer.bins                 # GET ALL BINS OF PACKER
@@ -134,7 +140,7 @@ for b in packer.bins:
 
 - Sizes and weights are rounded to `number_of_decimals`: items up and bins down, so an accepted item always fits. Items that you place with `put_item()` are not rounded. If your sizes have more than 3 decimals and must fit exactly, raise `number_of_decimals` in the first call to `pack()`: rounding changes the `Bin` and `Item` objects.
 - To keep the positions of an earlier result, create new `Item` objects before you pack into other bins. Packing the same objects again overwrites the positions in the last bin.
-- Gravity is not considered: items can be placed without support ([#34](https://github.com/enzoruiz/3dbinpacking/issues/34)).
+- Items can be placed without support, unless you use `min_support`. With it, fewer items may fit.
 - The packing is a fast approximation, not the optimal one. `bigger_first=True` usually fills bins better.
 
 ## Latest Stable Version
