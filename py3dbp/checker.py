@@ -80,10 +80,8 @@ def find_empty_bin_problems(bin: Bin) -> list[str]:
     return _find_problems(bin, (), Fraction(0))
 
 
-def _find_problems(
-    bin: Bin, new: tuple[Placement, ...], support: Fraction
-) -> list[str]:
-    placements = bin.fixed + new
+def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> list[str]:
+    placements = (*bin.fixed, *new)
     size, regions, shelves, zones = _measure(bin, placements)
     floors = {0, *(region[4] for region in shelves)}
     contacts: Contacts = []

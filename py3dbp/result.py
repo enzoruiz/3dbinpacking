@@ -29,7 +29,7 @@ class PackedBin:
 
     @property
     def _everything(self) -> tuple[Placement, ...]:
-        return self.bin.fixed + self.placements
+        return *self.bin.fixed, *self.placements
 
     @property
     def used_volume(self) -> Decimal:

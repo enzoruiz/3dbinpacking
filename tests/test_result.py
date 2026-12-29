@@ -8,7 +8,7 @@ from decimal import Decimal, localcontext
 
 import pytest
 
-from py3dbp import Bin, Goal, Item, Rotation
+from py3dbp import Bin, Goal, Item, Rotation, find_bin_problems
 from py3dbp.result import PackedBin, PackingResult, Placement, Space
 
 
@@ -279,3 +279,11 @@ def test_the_plain_values_have_the_fixed_items():
     assert plain["fixed"] == [fixed.to_dict()]
     assert plain["fixed"][0].keys() == plain["placements"][0].keys()
     assert PackedBin(Bin("empty", 1, 1, 1), ()).to_dict()["fixed"] == []
+
+
+def test_the_placements_of_a_bin_can_be_a_list():
+    placement = place(Item("a", 2, 2, 2, 1), 0, 0, 0)
+    packed = PackedBin(Bin("bin", 4, 4, 4), [placement])
+    assert (packed.used_volume, packed.total_weight) == (8, 1)
+    assert find_bin_problems(packed) == []
+    assert packed.to_html() == PackedBin(packed.bin, (placement,)).to_html()

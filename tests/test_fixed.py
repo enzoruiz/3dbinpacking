@@ -187,3 +187,13 @@ def test_the_goal_of_one_bin_counts_only_the_new_items():
     )
     assert result.bins[0].bin.name == "empty"
     assert result.placed_volume == 40
+
+
+def test_an_item_just_under_a_fixed_one_that_hangs():
+    # The exhaustive search finds this place, and the fast one does not accept it.
+    rack = Placement(Item("rack", 60, 20, 60), (30, 90, 0))
+    van = Bin("van", 120, 180, 60, fixed=[rack])
+    box = Item("box", 60, 90, 60, 10, max_weight_on_top=5)
+    result = pack([box] * 3, [van], min_support=0.8)
+    assert len(result.unplaced) == 1
+    assert result.is_valid
