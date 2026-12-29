@@ -2,6 +2,31 @@
 
 A short summary of what each version brings. Newest first.
 
+## 2.0.0 (not released yet)
+
+A new version, written again from the start. Every result is checked before you get it.
+
+- **New:** one function, `pack(items, bins)`, gives you the whole result. There is no `Packer` now.
+- **New:** use fewer bins, or cheaper ones if you give them a `cost` (#9, #19).
+- **New:** fill one bin as much as possible with `goal=Goal.FILL_BIN`.
+- **New:** `is_optimal` tells you when it is proved that no result is better.
+- **New:** give it more time to find a better result with `time_limit`.
+- **New:** see the empty spaces of a bin with `empty_spaces()` (#28).
+- **New:** check a result yourself with `result.check()`.
+- **New:** use the same item or bin many times, for example `[box] * 5`.
+- **Better:** sizes and weights are never rounded.
+
+Before you update:
+
+- Code for 1.x needs changes. Read the [migration guide](https://github.com/enzoruiz/3dbinpacking/blob/master/MIGRATION.md).
+- `Packer` is gone. Use `pack()`.
+- `pack()` now shares the items among the bins. Before, it tried each bin separately unless you used `distribute_items=True`.
+- Positions are in the result, not in your items. Items and bins do not change.
+- `bigger_first`, `bin_order`, `item_order`, `distribute_items` and `number_of_decimals` are gone.
+- `put_item()`, `remove_item()` and `clear()` are gone, without a replacement yet.
+- `RotationType` is now `Rotation`, and `allowed_rotations` is now `rotations`.
+- `to_dict()` has other keys, and `string()` is gone.
+
 ## 1.4.1 (2026-12-28)
 
 - **Fixed:** a bin with items placed by hand could go slightly over its weight limit.
