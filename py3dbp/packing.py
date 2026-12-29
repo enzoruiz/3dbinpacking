@@ -7,8 +7,8 @@ from fractions import Fraction
 from ._numbers import Number, from_fraction, not_negative, positive
 from ._search.problem import Placed, Plan, Problem, make_problem
 from ._search.solver import solve
-from .models import Bin, Goal, Item
-from .result import PackedBin, PackingResult, Placement
+from .models import Bin, Goal, Item, Placement
+from .result import PackedBin, PackingResult
 
 
 class PackingError(Exception):

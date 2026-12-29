@@ -11,8 +11,8 @@ from decimal import Decimal
 from fractions import Fraction
 from math import lcm
 
-from .models import Goal
-from .result import PackedBin, PackingResult, Placement
+from .models import Bin, Goal, Placement
+from .result import PackedBin, PackingResult
 
 # In whole numbers: the lowest corner, then the opposite one.
 Region = tuple[int, int, int, int, int, int]
@@ -64,22 +64,34 @@ def find_bin_problems(
     packed_bin: PackedBin, min_support: Decimal | float | str = 0
 ) -> list[str]:
     """Return the readable problems of one bin, or an empty list."""
-    placements = packed_bin.placements
-    if not placements:
+    if not packed_bin.placements:
         return ["it is used, but it has no items"]
 
-    size, regions = _measure(packed_bin)
-    support = Fraction(str(min_support))  # as written: 0.1 is one tenth
+    bin = packed_bin.bin
+    return _find_problems(bin, packed_bin.placements, Fraction(str(min_support)))
+
+
+def find_fixed_problems(bin: Bin) -> list[str]:
+    """Return the readable problems of the items that are already in a bin."""
+    return _find_problems(bin, (), Fraction(0))
+
+
+def _find_problems(
+    bin: Bin, new: tuple[Placement, ...], support: Fraction
+) -> list[str]:
+    placements = bin.fixed + new
+    size, regions = _measure(bin, placements)
     contacts: Contacts = []
     if support > 0 or any(p.item.max_weight_on_top is not None for p in placements):
         contacts = _find_contacts(regions)
 
+    first_new = len(bin.fixed)  # the fixed ones do not need support
     return [
         *_check_rotations(placements),
         *_check_bounds(placements, regions, size),
         *_check_overlaps(placements, regions),
-        *_check_weight(packed_bin),
-        *_check_support(placements, regions, contacts, support),
+        *_check_weight(bin, placements, "items" if new else "fixed items"),
+        *_check_support(new, regions[first_new:], contacts[first_new:], support),
         *_check_stackable(placements, regions),
         *_check_weight_on_top(placements, regions, contacts),
     ]
@@ -116,14 +128,14 @@ def _check_overlaps(
             )
 
 
-def _check_weight(packed_bin: PackedBin) -> Iterator[str]:
-    limit = packed_bin.bin.max_weight
+def _check_weight(
+    bin: Bin, placements: Sequence[Placement], what: str
+) -> Iterator[str]:
+    limit = bin.max_weight
     if limit is not None:
-        *weights, most = _to_whole(
-            [*(p.item.weight for p in packed_bin.placements), limit]
-        )
+        *weights, most = _to_whole([*(p.item.weight for p in placements), limit])
         if sum(weights) > most:
-            yield f"the items weigh more than the limit of {limit:f}"
+            yield f"the {what} weigh more than the limit of {limit:f}"
 
 
 def _check_support(
@@ -206,10 +218,12 @@ def _to_whole(numbers: Iterable[Decimal]) -> list[int]:
     return [top * (common // bottom) for top, bottom in ratios]
 
 
-def _measure(packed_bin: PackedBin) -> tuple[list[int], list[Region]]:
+def _measure(
+    bin: Bin, placements: Sequence[Placement]
+) -> tuple[list[int], list[Region]]:
     """Return the size of the bin and the room of each item, in the same unit."""
-    numbers = list(packed_bin.bin.size)
-    for placement in packed_bin.placements:
+    numbers = list(bin.size)
+    for placement in placements:
         numbers += placement.position
         numbers += placement.size
     whole = _to_whole(numbers)

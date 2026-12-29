@@ -4,10 +4,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
+from typing import Any
 
-from ._numbers import Number, multiply, not_negative, positive
+from ._numbers import Number, multiply, not_negative, positive, to_decimal
 
 Size = tuple[Decimal, Decimal, Decimal]
+Position = tuple[Decimal, Decimal, Decimal]
 
 
 class Rotation(Enum):
@@ -102,8 +104,61 @@ class Item:
 
 
 @dataclass(frozen=True, init=False)
+class Placement:
+    """One item in a bin. The position is its lowest corner; the height goes up."""
+
+    item: Item
+    position: Position
+    rotation: Rotation
+
+    def __init__(
+        self,
+        item: Item,
+        position: Iterable[Number],
+        rotation: Rotation = Rotation.WHD,
+    ) -> None:
+        numbers = tuple(to_decimal(item.name, "position", value) for value in position)
+        if len(numbers) != 3:
+            raise ValueError(
+                f"{item.name}: position needs three numbers, got {len(numbers)}"
+            )
+
+        object.__setattr__(self, "item", item)
+        object.__setattr__(self, "position", numbers)
+        object.__setattr__(self, "rotation", Rotation(rotation))
+
+    @property
+    def size(self) -> Size:
+        """The room it takes along each axis, after the rotation."""
+        return self.rotation.apply(self.item.size)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "item": describe_item(self.item),
+            "position": to_floats(self.position),
+            "rotation": self.rotation.name,
+            "size": to_floats(self.size),
+        }
+
+
+@dataclass(frozen=True)
+class Space:
+    """An empty part of a bin."""
+
+    position: Position
+    size: Size
+
+    @property
+    def volume(self) -> Decimal:
+        return multiply(*self.size)
+
+
+@dataclass(frozen=True, init=False)
 class Bin:
-    """One bin. To have several equal ones, repeat it: [Bin("box", 9, 9, 9)] * 5."""
+    """One bin. To have several equal ones, repeat it: [Bin("box", 9, 9, 9)] * 5.
+
+    fixed is what is already in it: pack() puts the other items around.
+    """
 
     name: str
     width: Decimal
@@ -111,6 +166,7 @@ class Bin:
     depth: Decimal
     max_weight: Decimal | None
     cost: Decimal = field(default=Decimal(1))
+    fixed: tuple[Placement, ...] = field(default=())
 
     def __init__(
         self,
@@ -121,7 +177,15 @@ class Bin:
         max_weight: Number | None = None,
         *,
         cost: Number = 1,
+        fixed: Iterable[Placement] = (),
     ) -> None:
+        fixed = tuple(fixed)
+        for placement in fixed:
+            if not isinstance(placement, Placement):
+                raise TypeError(
+                    f"{name}: fixed needs Placement objects, got {placement!r}"
+                )
+
         values = {
             "name": name,
             "width": positive(name, "width", width),
@@ -131,9 +195,16 @@ class Bin:
             if max_weight is None
             else not_negative(name, "max_weight", max_weight),
             "cost": not_negative(name, "cost", cost),
+            "fixed": fixed,
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
+
+        if fixed:
+            from .checker import find_fixed_problems
+
+            if problems := find_fixed_problems(self):
+                raise ValueError(f"{name}: {'; '.join(problems)}")
 
     @property
     def size(self) -> Size:
@@ -142,3 +213,21 @@ class Bin:
     @property
     def volume(self) -> Decimal:
         return multiply(*self.size)
+
+
+def to_floats(values: tuple[Decimal, ...]) -> list[float]:
+    return [float(value) for value in values]
+
+
+def describe_item(item: Item) -> dict[str, Any]:
+    limit = item.max_weight_on_top
+    return {
+        "name": item.name,
+        "width": float(item.width),
+        "height": float(item.height),
+        "depth": float(item.depth),
+        "weight": float(item.weight),
+        "rotations": [rotation.name for rotation in item.rotations],
+        "stackable": item.stackable,
+        "max_weight_on_top": None if limit is None else float(limit),
+    }
