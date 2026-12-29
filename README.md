@@ -215,6 +215,7 @@ For example, if `cost` is 5 and `cost_bound` is 4, a packing with a cost of 4 ma
 - Items can float, unless you use `min_support`.
 - You cannot fix items in place or add shelves yet.
 - With `time_limit`, the result depends on how fast the computer is.
+- Without a limit, `pack()` usually takes less than half a second. A shorter `time_limit` can give a worse result.
 - `time_limit` is approximate. A first answer and the final check always finish, even if they need more time.
 
 ## How good it is
