@@ -173,6 +173,39 @@ True
 - A `Shelf` covers the whole width and depth. Its `height` is from the floor to its lower side. The walls hold it, so fragile items can go under it. `max_weight` limits what is on it.
 - A blocked `Space` has a position and a size, and nothing goes in it. It does not hold anything either. For something solid that can hold items, such as a wheel arch, use `fixed`.
 
+### Keep items together or apart
+
+Give the items a `group`, and tell `pack()` the rules.
+
+```python
+milk = Item("Milk", 10, 25, 10, group="food")
+soap = Item("Soap", 10, 20, 10, group="cleaning")
+leg = Item("Table leg", 5, 28, 5, group="table")
+
+result = pack(
+    [milk, soap] + [leg] * 4,
+    [small] * 3,
+    apart=[("food", "cleaning")],  # never in the same box
+    together=["table"],  # all in the same box
+)
+print(result.bins_used)
+```
+
+```text
+2
+```
+
+- For fragile things that need a box each, put the group apart from itself: `apart=[("glass", "glass")]`.
+- If the items of a `together` group do not fit in one box, all of them are left out. A part of a table is of no use.
+
+### Choose the boxes of an item
+
+Frozen food needs the cold truck. Give the names of the boxes where the item can go:
+
+```python
+Item("Ice cream", 10, 10, 10, only_in=["Cold truck"])
+```
+
 ### Choose how an item can turn
 
 By default, it can turn in every direction.

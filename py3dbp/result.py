@@ -135,6 +135,8 @@ class PackingResult:
     min_support: Decimal
     cost_bound: Decimal
     volume_bound: Decimal
+    apart: tuple[tuple[str, str], ...] = ()
+    together: tuple[str, ...] = ()
 
     @property
     def bins_used(self) -> int:
@@ -185,6 +187,8 @@ class PackingResult:
         return {
             "goal": self.goal.value,
             "min_support": float(self.min_support),
+            "apart": [list(pair) for pair in self.apart],
+            "together": list(self.together),
             "is_complete": self.is_complete,
             "is_optimal": self.is_optimal,
             "bins_used": self.bins_used,

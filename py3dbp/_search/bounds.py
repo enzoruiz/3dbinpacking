@@ -11,7 +11,7 @@ from operator import attrgetter
 from typing import NamedTuple
 
 from .._spaces import Space
-from .problem import Box, Container, Problem, Size, holds
+from .problem import Box, Container, Problem, Size, accepts, holds
 
 LARGEST_SUM = 200_000  # above it, adding up sides one by one is too slow
 MOST_COMPARISONS = 20_000  # of two boxes in one container, to find rivals
@@ -254,9 +254,13 @@ def _separate(problem: Problem, rooms: Sequence[Size]) -> int:
 
     Rivals are boxes that cannot share any container, so each one needs its own. Two
     boxes in a container are one after the other on some axis. So they cannot share it
-    when their shortest sides are too long together on every axis.
+    when their shortest sides are too long together on every axis, when their groups go
+    apart, or when no container accepts both.
     """
-    shapes = [(rooms[n], c.max_weight) for n, c in enumerate(problem.containers)]
+    shapes = [
+        (rooms[n], container.max_weight, container)
+        for n, container in enumerate(problem.containers)
+    ]
     boxes = [
         (box, _get_shortest_sides(box))
         for box in sorted(problem.boxes, key=attrgetter("volume"), reverse=True)
@@ -265,13 +269,17 @@ def _separate(problem: Problem, rooms: Sequence[Size]) -> int:
 
     def can_share(one: tuple[Box, Size], other: tuple[Box, Size]) -> bool:
         nonlocal comparisons
+        if problem.are_apart(one[0], other[0]):
+            return False
         weight = one[0].weight + other[0].weight
         a, b, c = one[1]
         d, e, f = other[1]
-        for (width, height, depth), max_weight in shapes:
+        for (width, height, depth), max_weight, container in shapes:
             comparisons += 1
             if comparisons > MOST_COMPARISONS:
                 return True  # not known, and fewer rivals is always safe
+            if not accepts(container, one[0]) or not accepts(container, other[0]):
+                continue
             if max_weight is None or weight <= max_weight:
                 if a + d <= width or b + e <= height or c + f <= depth:
                     return True

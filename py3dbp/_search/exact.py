@@ -19,7 +19,7 @@ from .._spaces import Space
 from .bounds import Bounds, get_capacities, get_lowest_cost, get_rooms
 from .budget import Budget, BudgetExhausted
 from .feasibility import Spot, find_packings
-from .problem import Container, Load, Placed, Plan, Problem, Size
+from .problem import Box, Container, Load, Placed, Plan, Problem, Size, accepts
 
 # With more boxes the number of ways to share them out is so large that the search only
 # ends when the bounds are enough, and those are already known.
@@ -133,9 +133,20 @@ class _Search:
                 self.kept -= len(level) * len(boxes)
                 level = []
                 level_left_out = left_out
-            self._keep(len(boxes))
-            level.append(tuple(a - b for a, b in zip(everything, counts, strict=True)))
+            box_set = tuple(a - b for a, b in zip(everything, counts, strict=True))
+            if self._keeps_together(box_set):
+                self._keep(len(boxes))
+                level.append(box_set)
         yield total - level_left_out, level
+
+    def _keeps_together(self, box_set: Counts) -> bool:
+        """Tell if each group that goes together is complete, or all of it is out."""
+        parts: dict[int | None, set[str]] = {}
+        for box, count in zip(self.problem.boxes, box_set, strict=True):
+            if box.group in self.problem.together:
+                part = "all" if count == box.count else "some" if count else "none"
+                parts.setdefault(box.group, set()).add(part)
+        return all(part in ({"all"}, {"none"}) for part in parts.values())
 
     def _get_sets(
         self, kinds: Sequence[tuple[int, int]], most: int
@@ -362,6 +373,7 @@ class _Sharing:
         if sum(v for v in self.volumes if v >= smallest) < self.missing_volume:
             return None
 
+        has_groups = search.problem.has_groups
         is_next_equal = self.boxes[number + 1 : number + 2] == [kind]
         seen = set()
         for n in range(first, len(self.kinds)):
@@ -372,6 +384,8 @@ class _Sharing:
                 continue
             seen.add(state)
             if weight is not None and box.weight > weight:
+                continue
+            if has_groups and not self._can_join(box, n):
                 continue
             if not search.is_packable(self.kinds[n], (*content, kind)):
                 continue
@@ -389,6 +403,20 @@ class _Sharing:
             self.missing_volume += box.volume
             self.weights[n] = weight
         return None
+
+    def _can_join(self, box: Box, number: int) -> bool:
+        """Tell if the rules about groups accept a box in one of the containers."""
+        problem = self.search.problem
+        if not accepts(problem.containers[self.kinds[number]], box):
+            return False
+        if any(problem.are_apart(box, problem.boxes[n]) for n in self.contents[number]):
+            return False
+        return box.group not in problem.together or not any(
+            problem.boxes[n].group == box.group
+            for other, content in enumerate(self.contents)
+            if other != number
+            for n in content
+        )
 
     def _finish(self) -> Plan | None:
         plan = []
