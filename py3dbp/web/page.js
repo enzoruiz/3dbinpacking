@@ -165,7 +165,14 @@
 
     const amounts = new Map();
     for (const [kind] of bin.items) amounts.set(kind, (amounts.get(kind) || 0) + 1);
-    const names = [...amounts.keys()].map((kind) => data.kinds[kind].name);
+    // With the name, and what else is needed to tell it from the others.
+    const kinds = [...amounts.keys()].map((kind) => data.kinds[kind]);
+    const describe = ({ name, size, weight }) => {
+      const equal = kinds.filter((other) => other.name === name);
+      const sizes = new Set(equal.map((other) => other.size.join()));
+      const text = sizes.size > 1 ? name + " " + size.join(TIMES) : name;
+      return sizes.size < equal.length ? text + ", weight " + weight : text;
+    };
     get("kinds").open = amounts.size <= 12; // a very long list is in the way
     get("kind-list").replaceChildren(
       ...[...amounts].map(([kind, amount]) => {
@@ -180,9 +187,7 @@
           if (selected >= 0 && !isShown(selected)) selected = -1;
           changed();
         });
-        const { name, size } = data.kinds[kind];
-        const isAlone = names.filter((other) => other === name).length === 1;
-        const text = isAlone ? name : name + " " + size.join(TIMES);
+        const text = describe(data.kinds[kind]);
         label.append(box, makeSwatch(kind), make("span", text), make("em", String(amount)));
         const row = make("li");
         row.append(label);
@@ -760,12 +765,16 @@
 
   function listen() {
     const fingers = new Map();
-    let travelled = 0;
+    let start = [0, 0];
+    let isDrag = false;
 
     canvas.addEventListener("pointerdown", (event) => {
-      if (!fingers.size) travelled = 0;
+      if (!fingers.size) {
+        start = [event.clientX, event.clientY];
+        isDrag = false;
+      }
       fingers.set(event.pointerId, [event.clientX, event.clientY]);
-      if (fingers.size > 1) travelled = Infinity; // two fingers never select
+      if (fingers.size > 1) isDrag = true; // two fingers never select
       canvas.setPointerCapture(event.pointerId);
       hover(-1);
     });
@@ -777,8 +786,9 @@
       }
       const [x, y] = [event.clientX - before[0], event.clientY - before[1]];
       if (fingers.size === 1) {
-        travelled += Math.hypot(x, y);
-        if (travelled < 5) return; // a click is never perfectly still
+        // A click is never perfectly still.
+        isDrag ||= Math.hypot(event.clientX - start[0], event.clientY - start[1]) >= 5;
+        if (!isDrag) return;
         if (event.shiftKey || event.buttons & 2) shift(x, y);
         else turn(x * 0.008, y * 0.008);
       } else if (fingers.size === 2) {
@@ -791,7 +801,7 @@
       fingers.set(event.pointerId, [event.clientX, event.clientY]);
     });
     canvas.addEventListener("pointerup", (event) => {
-      const isClick = fingers.delete(event.pointerId) && travelled < 5 && event.button === 0;
+      const isClick = fingers.delete(event.pointerId) && !isDrag && event.button === 0;
       if (!isClick) return;
       const number = findItem(event);
       select(number === selected ? -1 : number);

@@ -91,7 +91,6 @@ def _describe_bin(packed: "PackedBin", kinds: dict[Kind, int]) -> dict[str, Any]
     return {
         "name": bin.name,
         "size": _write_all(bin.size),
-        "cost": _write(bin.cost),
         "weight": _write(packed.total_weight),
         "maxWeight": None if bin.max_weight is None else _write(bin.max_weight),
         "usage": packed.volume_usage,

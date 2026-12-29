@@ -108,7 +108,8 @@ def test_the_numbers_are_exact():
     assert data["kinds"][0]["weight"] == "0.00000000000000000001"
     (packed,) = data["bins"]
     assert packed["size"] == ["1", "1" + "0" * 30, "3"]
-    assert (packed["maxWeight"], packed["cost"]) == ("7", "2.1")
+    assert packed["maxWeight"] == "7"
+    assert "cost" not in packed  # the page does not show it, so it does not have it
     assert packed["items"] == [
         [0, ["0.3", "0", "0"], ["0.1", "12345678901234567890.5", "2.5"], "WHD"]
     ]
@@ -174,7 +175,7 @@ def test_the_page_does_not_need_matplotlib():
 # In the browser. CI always has Chrome, so there these tests always run.
 
 needs_chrome = pytest.mark.skipif(
-    CHROME is None and not os.environ.get("CI"), reason="needs Chrome"
+    not CHROME and not os.environ.get("CI"), reason="needs Chrome, on Linux or macOS"
 )
 
 
@@ -416,18 +417,21 @@ def test_the_camera_moves_and_has_limits(browser, tmp_path):
 def test_two_fingers_zoom_and_do_not_select(browser, tmp_path):
     browser.open(SCENE.to_html(), "#view=front")
     x, y = get_middle(browser)
-    first = take_photo(browser, tmp_path)
+    first, colors = take_photo(browser, tmp_path), get_colors(browser)
+    outside = get_place(browser, 0.2, 0.9)  # over the tower
+    assert find_name(first, colors, *outside) is None
 
     def touch(kind, *points):
         points = [{"x": a, "y": b, "id": n} for n, (a, b) in enumerate(points)]
         browser.call("Input.dispatchTouchEvent", type=kind, touchPoints=points)
 
     touch("touchStart", (x - 40, y), (x + 40, y))
-    touch("touchMove", (x - 120, y), (x + 120, y))
+    touch("touchMove", (x - 100, y), (x + 100, y))
     touch("touchEnd")
     browser.wait()
 
-    assert abs(take_photo(browser, tmp_path) - first).max() > 0.2
+    # Now the tower is larger, and it is there.
+    assert find_name(take_photo(browser, tmp_path), colors, *outside) == "front"
     assert is_nothing_selected(browser)
 
 
@@ -457,6 +461,30 @@ def test_a_click_selects_what_is_visible(front):
     assert front.text("#selected-title") == "1. low"
     front.click(*get_place(front, 0.8, 0.8))  # there is nothing there
     assert is_nothing_selected(front)
+
+
+@needs_chrome
+def test_a_click_that_is_not_still_is_a_click(front, tmp_path):
+    x, y = get_place(front, 0.2, 0.2)
+    front.drag((x, y), (x + 2, y), (x + 1, y + 2), (x + 2, y + 1), (x + 1, y))
+    assert front.text("#selected-title") == "2. front"
+    assert front.run("location.hash") == "#view=front&item=2"  # and it has not turned
+
+
+@needs_chrome
+def test_kinds_with_the_same_name(browser):
+    sizes = [(1, 1), (2, 1), (2, 5), (3, 1)]
+    items = [Item("box", side, 1, 1, weight, rotations=FIXED) for side, weight in sizes]
+    items.append(Item("bag", 1, 1, 1))
+    placements = [put(item, 0, n, 0) for n, item in enumerate(items)]
+    browser.open(PackedBin(Bin("b", 5, 5, 5), tuple(placements)).to_html())
+    assert list(get_colors(browser)) == [
+        "box 1 × 1 × 1, weight 1",
+        "box 2 × 1 × 1, weight 1",
+        "box 2 × 1 × 1, weight 5",
+        "box 3 × 1 × 1, weight 1",
+        "bag",
+    ]
 
 
 @needs_chrome

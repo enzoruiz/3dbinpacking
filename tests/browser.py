@@ -10,17 +10,16 @@ import os
 import shutil
 import subprocess
 import tempfile
-from fcntl import F_DUPFD, fcntl
 from pathlib import Path
 
-CHROME = next(
-    filter(None, map(shutil.which, ("google-chrome", "chromium", "chromium-browser"))),
-    None,
-)
+NAMES = ("google-chrome", "chromium", "chromium-browser")
+CHROME = os.name == "posix" and next(filter(None, map(shutil.which, NAMES)), None)
 
 
 class Browser:
     def __init__(self, *options):
+        from fcntl import F_DUPFD, fcntl  # not in Windows
+
         self._folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         to_read, chrome_writes = os.pipe()
         chrome_reads, to_write = os.pipe()
