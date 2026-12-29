@@ -1,6 +1,9 @@
 """Items that cannot hold others, or only up to a weight."""
 
+import pickle
 import random
+from copy import copy, deepcopy
+from decimal import Decimal
 
 import pytest
 from packing_checker import find_problems
@@ -221,3 +224,70 @@ def test_float_noise_does_not_exceed_the_limit():
 
     # Half of the weight goes to each support.
     assert bin.put_item(fixed("top", 4 / 3, 1, 1, 2), [2 / 3, 1, 0])
+
+
+def test_a_copy_made_while_packing_can_be_used():
+    class BinWithTrials(Bin):
+        trials = 0
+
+        def put_item(self, item, pivot):
+            if super().put_item(item, pivot):
+                return True
+            trial = deepcopy(self)
+            assert not Bin.put_item(trial, copy(item), pivot)
+            self.trials += 1
+            return False
+
+    bin = BinWithTrials("bin", 1, 4, 1, 99)
+    box = fixed("box", 1, 1, 1, max_weight_on_top=2)
+    pack(bin, [box, *(fixed(str(n), 1, 1, 1) for n in range(5))])
+
+    assert names(bin.items) == ["box", "0", "1"]
+    assert bin.trials
+
+
+@pytest.mark.parametrize("change", ["weight", "position"])
+def test_items_changed_while_packing_are_checked_again(change):
+    class BinThatRetries(Bin):
+        def put_item(self, item, pivot):
+            if super().put_item(item, pivot):
+                return True
+            if item.name != "c" or pivot != [0, 2, 0]:
+                return False
+            if change == "weight":
+                self.items[1].weight = 0
+            else:
+                self.items[1].position = [5, 0, 0]
+            return super().put_item(item, [0, 2 if change == "weight" else 1, 0])
+
+    bin = BinThatRetries("bin", 1, 3, 1, 99)
+    box = fixed("box", 1, 1, 1, max_weight_on_top=2)
+    pack(bin, [box, fixed("b", 1, 1, 1, 2), fixed("c", 1, 1, 1, 2)])
+
+    assert names(bin.items) == ["box", "b", "c"]
+
+
+def test_a_film_does_not_rest_on_itself():
+    bin = Bin("bin", 1, 2000, 1, 99)
+    film = "0.000000001"
+    assert bin.put_item(fixed("base", 1, 1000, 1, max_weight_on_top=2), [0, 0, 0])
+    assert bin.put_item(fixed("film", 1, film, 1), [0, 1000, 0])
+
+    top = fixed("top", 1, 1, 1)
+    assert bin.put_item(top, [0, Decimal("1000.000000001"), 0])
+    assert not bin.put_item(fixed("extra", 1, 1, 1), [0, Decimal("1001.000000001"), 0])
+
+
+@pytest.mark.parametrize(
+    "make_copy", [deepcopy, lambda b: pickle.loads(pickle.dumps(b))]
+)
+def test_a_copied_bin_does_not_keep_old_weights(make_copy):
+    bin = Bin("bin", 1, 3, 1, 9)
+    pack(bin, [fixed("base", 1, 1, 1)])
+    assert bin.put_item(fixed("box", 1, 1, 1, max_weight_on_top=1), [0, 1, 0])
+    bin = make_copy(bin)
+
+    # They would refer to items that this bin does not have.
+    assert bin._stack is None
+    assert not bin.put_item(fixed("heavy", 1, 1, 1, 2), [0, 2, 0])
+    assert bin.put_item(fixed("light", 1, 1, 1, 1), [0, 2, 0])
