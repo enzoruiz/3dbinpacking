@@ -2,7 +2,10 @@
 
 Whole numbers are exact and fast. All sizes share one unit, the largest that measures
 every item. Items can always be pushed against each other, so a bin loses nothing by
-being measured in that unit, rounded down.
+being measured in that unit, rounded down. The physical rules are the exception: a
+position between two units can share the weight better. The search does not look at
+those, and it never says that they are impossible: the bounds and the exhaustive search
+prove things without the physical rules.
 
 The axes are (width, height, depth) and the height is vertical.
 """

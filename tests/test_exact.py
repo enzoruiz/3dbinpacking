@@ -298,8 +298,10 @@ def test_follows_rules() -> None:
     # One part of the weight goes to another block of the same height.
     assert not follows_rules(problem, [table, Placed(2, 0, 1, 0, 2, 1, 1)])
     # Nothing above the glass, not even with a gap.
+    floating = make_problem(items, [Bin("bin", 9, 9, 9)])
     glass = Placed(1, 0, 0, 0, 1, 1, 1)
-    assert not follows_rules(problem, [glass, Placed(2, 0, 5, 0, 2, 1, 1)])
+    assert follows_rules(floating, [glass, Placed(2, 1, 5, 0, 2, 1, 1)])
+    assert not follows_rules(floating, [glass, Placed(2, 0, 5, 0, 2, 1, 1)])
     # Without enough support.
     assert not follows_rules(problem, [table, Placed(1, 4, 1, 0, 1, 1, 1)])
 

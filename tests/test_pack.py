@@ -11,8 +11,11 @@ from py3dbp import (
     Bin,
     Goal,
     Item,
+    PackedBin,
     PackingError,
+    Placement,
     Rotation,
+    find_bin_problems,
     find_problems,
     pack,
 )
@@ -288,3 +291,28 @@ def test_more_time_is_never_worse(seed):
 
     assert slow.placed_volume >= fast.placed_volume
     assert slow.cost <= fast.cost
+
+
+@pytest.mark.parametrize("goal", Goal)
+def test_nothing_false_is_proved_when_a_plan_needs_a_position_between_units(goal):
+    """The plank only fits half a unit to the right, where the search does not look."""
+    fixed = [Rotation.WHD]
+    left = Item("left", 2, 1, 1, rotations=fixed, max_weight_on_top=3)
+    right = Item("right", 1, 1, 1, rotations=fixed, max_weight_on_top=2)
+    plank = Item("plank", 3, 1, 1, 5, rotations=fixed, stackable=False)
+    bin = Bin("bin", 3.5, 2, 1)
+    positions = {left: ("0", "0"), right: ("2.5", "0"), plank: ("0.5", "1")}
+    known = PackedBin(
+        bin,
+        tuple(
+            Placement(item, (Decimal(x), Decimal(y), Decimal(0)), Rotation.WHD)
+            for item, (x, y) in positions.items()
+        ),
+    )
+    assert find_bin_problems(known, 0.8) == []
+
+    result = pack([left, right, plank], [bin] * 2, goal=goal, min_support=0.8)
+
+    assert result.volume_bound >= known.used_volume
+    assert result.cost_bound <= 1
+    assert not result.is_optimal or result.placed_volume == known.used_volume
