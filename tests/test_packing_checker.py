@@ -1,4 +1,4 @@
-from packing_checker import find_problems
+from packing_checker import find_problems, get_support
 
 from py3dbp import Bin, Item
 
@@ -45,3 +45,13 @@ def test_reports_excess_weight():
     assert find_problems(bin_with(placed("a", (1, 1, 1), [0, 0, 0], 11))) == [
         "weight limit exceeded"
     ]
+
+
+def test_reports_missing_support():
+    base = placed("base", (3, 1, 4), [0, 0, 0])
+    top = placed("top", (4, 1, 4), [0, 1, 0])
+    bin = bin_with(base, top)
+
+    assert (get_support(bin, base), get_support(bin, top)) == (1, 0.75)
+    assert find_problems(bin, min_support=0.75) == []
+    assert find_problems(bin, min_support=0.8) == ["top is not supported"]
