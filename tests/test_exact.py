@@ -59,7 +59,7 @@ def check_plan(problem: Problem, plan: Plan) -> None:
         check_packing(sizes, container.size, [tuple(p[1:]) for p in load.placed])
         weight = sum(problem.boxes[p.box].weight for p in load.placed)
         assert container.max_weight is None or weight <= container.max_weight
-        assert follows_rules(problem, load.placed, container.fixed)
+        assert follows_rules(problem, load.placed, container)
 
 
 class Answer:
@@ -292,18 +292,30 @@ def test_follows_rules() -> None:
     problem = make_problem(items, [Bin("bin", 9, 9, 9)], min_support=Fraction(1, 2))
     table = Placed(0, 0, 0, 0, 4, 1, 4)
 
-    assert follows_rules(problem, [table, Placed(1, 0, 1, 0, 1, 1, 1)])
+    assert follows_rules(
+        problem, [table, Placed(1, 0, 1, 0, 1, 1, 1)], problem.containers[0]
+    )
     # Half of the block is out of the table, and no other box has the other half.
-    assert not follows_rules(problem, [table, Placed(2, 3, 1, 0, 2, 1, 1)])
+    assert not follows_rules(
+        problem, [table, Placed(2, 3, 1, 0, 2, 1, 1)], problem.containers[0]
+    )
     # One part of the weight goes to another block of the same height.
-    assert not follows_rules(problem, [table, Placed(2, 0, 1, 0, 2, 1, 1)])
+    assert not follows_rules(
+        problem, [table, Placed(2, 0, 1, 0, 2, 1, 1)], problem.containers[0]
+    )
     # Nothing above the glass, not even with a gap.
     floating = make_problem(items, [Bin("bin", 9, 9, 9)])
     glass = Placed(1, 0, 0, 0, 1, 1, 1)
-    assert follows_rules(floating, [glass, Placed(2, 1, 5, 0, 2, 1, 1)])
-    assert not follows_rules(floating, [glass, Placed(2, 0, 5, 0, 2, 1, 1)])
+    assert follows_rules(
+        floating, [glass, Placed(2, 1, 5, 0, 2, 1, 1)], floating.containers[0]
+    )
+    assert not follows_rules(
+        floating, [glass, Placed(2, 0, 5, 0, 2, 1, 1)], floating.containers[0]
+    )
     # Without enough support.
-    assert not follows_rules(problem, [table, Placed(1, 4, 1, 0, 1, 1, 1)])
+    assert not follows_rules(
+        problem, [table, Placed(1, 4, 1, 0, 1, 1, 1)], problem.containers[0]
+    )
 
 
 def test_the_weight_is_shared_by_the_area_that_touches() -> None:
@@ -313,5 +325,7 @@ def test_the_weight_is_shared_by_the_area_that_touches() -> None:
     problem = make_problem([low, top, wide], [Bin("bin", 9, 9, 9)])
     placed = [Placed(0, 0, 0, 0, 1, 1, 1), Placed(1, 0, 1, 0, 3, 1, 1)]
 
-    assert not follows_rules(problem, placed)
-    assert follows_rules(problem, [*placed, Placed(2, 1, 0, 0, 2, 1, 1)])
+    assert not follows_rules(problem, placed, problem.containers[0])
+    assert follows_rules(
+        problem, [*placed, Placed(2, 1, 0, 0, 2, 1, 1)], problem.containers[0]
+    )

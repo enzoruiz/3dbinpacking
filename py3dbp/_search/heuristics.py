@@ -243,8 +243,8 @@ class _Builder:
         ]
         # What is fixed in each container is looked at only once.
         self._physics = [
-            Physics(problem, container.fixed) if self._has_physics else None
-            for container in problem.containers
+            Physics(problem, n) if self._has_physics else None
+            for n in range(len(problem.containers))
         ]
         # The cheapest first, so the first one that takes everything is the best.
         self._containers = sorted(
@@ -388,7 +388,7 @@ class _Builder:
         space_width, space_height, space_depth = x2 - x1, y2 - y1, z2 - z1
         room = space_width * space_height * space_depth
         reach_x, reach_y, reach_z = reach
-        weight_left = loading.weight_left
+        weight_left = loading.get_weight_left(y1)
         weights = self._weights
         by_room = rule.fit is Fit.ROOM
         single = self._has_physics
@@ -523,6 +523,9 @@ class _Builder:
             space_width, space_height, space_depth = x2 - x1, y2 - y1, z2 - z1
             position = space[first], space[second], space[third]
             if by_position and best is not None and position > best_value[:3]:
+                continue
+            weight_left = loading.get_weight_left(y1)
+            if weight_left is not None and box.weight > weight_left:
                 continue
             for width, height, depth in box.sizes:
                 if width > space_width or height > space_height or depth > space_depth:

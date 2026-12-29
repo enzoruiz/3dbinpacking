@@ -53,6 +53,13 @@ class PackedBin:
         for placement in self._everything:
             opposite = map(add, placement.position, placement.size)
             corners.append((*placement.position, *opposite))
+        for zone in self.bin.blocked:
+            corners.append((*zone.position, *map(add, zone.position, zone.size)))
+        for shelf in self.bin.shelves:
+            top = add(shelf.height, shelf.thickness)
+            corners.append(
+                (zero, shelf.height, zero, self.bin.width, top, self.bin.depth)
+            )
 
         # Whole numbers are exact, and much faster than fractions.
         ratios = [[side.as_integer_ratio() for side in corner] for corner in corners]
@@ -106,6 +113,8 @@ class PackedBin:
             "volume_usage": self.volume_usage,
             "total_weight": float(self.total_weight),
             "fixed": [placement.to_dict() for placement in self.bin.fixed],
+            "shelves": [shelf.to_dict() for shelf in self.bin.shelves],
+            "blocked": [zone.to_dict() for zone in self.bin.blocked],
             "placements": [placement.to_dict() for placement in self.placements],
         }
 

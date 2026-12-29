@@ -5,7 +5,7 @@ from collections import Counter
 from math import inf
 
 import pytest
-from brute_force import add_fixed_items, make_random_case, solve
+from brute_force import fill_a_bit, make_random_case, solve
 
 from py3dbp import Bin, Goal, Item, Placement, Rotation, pack
 from py3dbp._search.bounds import get_bounds
@@ -131,19 +131,20 @@ def test_the_proof_works_in_the_middle_of_the_bin():
     assert result.is_optimal
 
 
-def make_case(seed, with_rules):
+def make_case(seed, with_rules, with_shelves):
     rng = random.Random(seed)
     items, bins, goal, support = make_random_case(rng, with_rules)
-    bins = [add_fixed_items(rng, bin, with_rules) for bin in bins]
+    bins = [fill_a_bit(rng, bin, with_rules, with_shelves) for bin in bins]
     return items, bins, goal, support
 
 
 @pytest.mark.parametrize("with_rules", [False, True])
+@pytest.mark.parametrize("with_shelves", [False, True])
 @pytest.mark.parametrize("start", range(5))
-def test_it_agrees_with_brute_force(start, with_rules):
+def test_it_agrees_with_brute_force(start, with_shelves, with_rules):
     found = Counter()
     for seed in range(start * 40, start * 40 + 40):
-        items, bins, goal, support = make_case(seed, with_rules)
+        items, bins, goal, support = make_case(seed, with_rules, with_shelves)
         costs = solve(items, bins, goal, support)
         best = max(costs), costs[max(costs)]
 
@@ -157,7 +158,9 @@ def test_it_agrees_with_brute_force(start, with_rules):
             assert got == best, seed
         found["best"] += got == best
         found["proved"] += result.is_optimal
-        found["fixed"] += any(bin.fixed for bin in bins)
+        found["used"] += any(
+            b.shelves or b.blocked if with_shelves else b.fixed for b in bins
+        )
 
         # The exhaustive search alone, until it ends.
         problem = make_problem(items, bins, goal, support)
@@ -165,11 +168,14 @@ def test_it_agrees_with_brute_force(start, with_rules):
             plan, bounds = search(problem, (), get_bounds(problem, 0), Budget(inf))
             volume = problem.volume - problem.score(plan).unplaced_volume
             assert bounds.volume * problem.length_unit**3 >= best[0], seed
-            if not problem.has_physics:
+            limits = [
+                level.max_weight for c in problem.containers for level in c.levels
+            ]
+            if not problem.has_physics and not any(n is not None for n in limits):
                 assert volume * problem.length_unit**3 == best[0], seed
                 assert problem.score(plan).cost * problem.cost_unit == best[1], seed
                 assert bounds == (volume, problem.score(plan).cost)
-    assert found["fixed"] > 20
+    assert found["used"] > 20
     assert found["best"] >= 38
     assert found["proved"] > 25
 

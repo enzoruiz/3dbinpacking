@@ -6,7 +6,7 @@ can do without them, no plan can do with them.
 
 from collections.abc import Iterable, Sequence
 from fractions import Fraction
-from math import gcd, prod
+from math import gcd
 from operator import attrgetter
 from typing import NamedTuple
 
@@ -75,12 +75,15 @@ def get_furthest_end(sums: int, starts: Iterable[int], limit: int) -> int:
     return furthest
 
 
-def get_free_volume(room: Size, fixed: Iterable[Space]) -> int:
-    """Return what the fixed regions leave free in a room that begins at the corner."""
-    free = prod(room)
-    for x1, y1, z1, x2, y2, z2 in fixed:
+def get_free_volume(room: Size, taken: Iterable[Space], floor: int = 0) -> int:
+    """Return what some regions leave free in a room that begins at the corner.
+
+    The room goes from the floor up to its height.
+    """
+    free = room[0] * (room[1] - floor) * room[2]
+    for x1, y1, z1, x2, y2, z2 in taken:
         width = min(x2, room[0]) - x1
-        height = min(y2, room[1]) - y1
+        height = min(y2, room[1]) - max(y1, floor)
         depth = min(z2, room[2]) - z1
         if width > 0 and height > 0 and depth > 0:
             free -= width * height * depth
@@ -90,10 +93,10 @@ def get_free_volume(room: Size, fixed: Iterable[Space]) -> int:
 def get_rooms(problem: Problem) -> list[Size]:
     """Return the size that each container can really use.
 
-    Any plan can be pushed to the corner until every box touches another one, a fixed
-    one or the wall, on its three low sides. Then each box ends at a sum of sides of
-    different boxes, counted from the wall or from the end of a fixed one. So over the
-    largest of those that fits there are no boxes, only fixed ones.
+    Any plan can be pushed to the corner until every box touches another one, a taken
+    region or the wall, on its three low sides. Then each box ends at a sum of sides of
+    different boxes, counted from the wall or from the end of a taken region. So over
+    the largest of those that fits there are no boxes.
     """
     axes = []
     for axis in range(3):
@@ -102,16 +105,9 @@ def get_rooms(problem: Problem) -> list[Size]:
         if longest > LARGEST_SUM:
             axes.append(lengths)
             continue
-        sums = add_up(
-            (
-                sides
-                for box in problem.boxes
-                for sides in [{size[axis] for size in box.sizes}] * box.count
-            ),
-            longest,
-        )
+        sums = _add_up_sides(problem, axis, longest)
         starts = [
-            {0, *(placed.region[axis + 3] for placed in container.fixed)}
+            {0, *(region[axis + 3] for region in container.taken)}
             for container in problem.containers
         ]
         axes.append(
@@ -123,12 +119,51 @@ def get_rooms(problem: Problem) -> list[Size]:
     return list(zip(*axes, strict=True))
 
 
+def _add_up_sides(problem: Problem, axis: int, limit: int) -> int:
+    return add_up(
+        (
+            sides
+            for box in problem.boxes
+            for sides in [{size[axis] for size in box.sizes}] * box.count
+        ),
+        limit,
+    )
+
+
+def _get_level_volumes(problem: Problem, room: Size, container: Container) -> list[int]:
+    """Return the volume that each level can hold, at most, whatever it weighs."""
+    width, height, depth = room
+    if len(container.levels) == 1:
+        return [get_free_volume(room, container.taken)]
+
+    volumes = []
+    for level in container.levels:
+        top = min(level.ceiling, height)
+        if top <= level.floor:
+            volumes.append(0)
+            continue
+        if top - level.floor <= LARGEST_SUM:
+            ends = {level.floor, *(region[4] for region in container.taken)}
+            starts = {end - level.floor for end in ends if level.floor <= end < top}
+            sums = _add_up_sides(problem, 1, top - level.floor)
+            top = level.floor + get_furthest_end(sums, starts, top - level.floor)
+        volumes.append(
+            get_free_volume((width, top, depth), container.taken, level.floor)
+        )
+    return volumes
+
+
 def get_capacities(problem: Problem, rooms: Sequence[Size]) -> list[int]:
     """Return the volume that each container can hold, at most."""
     pieces = _sort([_Pieces(b.volume, b.weight, b.count) for b in problem.boxes])
     capacities = []
     for room, container in zip(rooms, problem.containers, strict=True):
-        capacity = get_free_volume(room, (placed.region for placed in container.fixed))
+        capacity = 0
+        volumes = _get_level_volumes(problem, room, container)
+        for level, volume in zip(container.levels, volumes, strict=True):
+            if level.max_weight is not None:
+                volume = min(volume, _fill(pieces, level.max_weight))
+            capacity += volume
         if container.max_weight is not None:
             capacity = min(capacity, _fill(pieces, container.max_weight))
         capacities.append(capacity)
