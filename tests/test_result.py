@@ -207,6 +207,8 @@ def test_to_dict_gives_plain_values():
                 "volume_usage": 0.125,
                 "total_weight": 3.0,
                 "fixed": [],
+                "shelves": [],
+                "blocked": [],
                 "placements": [
                     {
                         "item": {

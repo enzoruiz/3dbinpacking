@@ -1,12 +1,12 @@
 """The problem in whole numbers, and the plans that answer it.
 
 Whole numbers are exact and fast. All sizes share one unit, the largest that measures
-every item and where the fixed ones start and end. Items can always be pushed against
-each other or against a fixed one, so a bin loses nothing by being measured in that
-unit, rounded down. The physical rules are the exception: a
-position between two units can share the weight better. The search does not look at
-those, and it never says that they are impossible: the bounds and the exhaustive search
-prove things without the physical rules.
+every item and where the fixed ones, the shelves and the blocked zones start and end.
+Items can always be pushed against each other or against one of those, so a bin loses
+nothing by being measured in that unit, rounded down. The physical rules are the
+exception: a position between two units can share the weight better. The search does not
+look at those, and it never says that they are impossible: the bounds and the exhaustive
+search prove things without the physical rules.
 
 The axes are (width, height, depth) and the height is vertical.
 """
@@ -20,7 +20,7 @@ from itertools import islice
 from math import gcd, lcm, prod
 from typing import NamedTuple
 
-from .._spaces import Space, cut
+from .._spaces import Space, cut, subtract
 from ..models import Bin, Goal, Item
 
 Size = tuple[int, int, int]
@@ -61,21 +61,35 @@ class Placed(NamedTuple):
         return x, y, z, x + width, y + height, z + depth
 
 
+class Level(NamedTuple):
+    """A part of a container between two shelves, or between one and the floor."""
+
+    floor: int
+    ceiling: int
+    max_weight: int | None  # that can still go in
+
+
 @dataclass(frozen=True, slots=True)
 class Container:
     """Bins that are the same for the search."""
 
     size: Size
-    volume: int  # without the fixed boxes
+    volume: int  # that is empty
     max_weight: int | None  # that can still go in
     cost: int
     bins: tuple[int, ...]  # where they are in the list of the caller
     fixed: tuple[Placed, ...]  # already in, the lowest first
+    levels: tuple[Level, ...]  # the lowest first
+    taken: tuple[Space, ...]  # all that is not empty, in parts that do not overlap
     spaces: tuple[Space, ...]  # the largest empty ones, as in py3dbp._spaces
 
     @property
     def count(self) -> int:
         return len(self.bins)
+
+    def find_level(self, y: int) -> int:
+        """Return the number of the level where something starts."""
+        return sum(level.floor <= y for level in self.levels) - 1
 
 
 class Load(NamedTuple):
@@ -140,8 +154,10 @@ def holds(container: Container, box: Box) -> bool:
         return False
     return any(
         width <= x2 - x1 and height <= y2 - y1 and depth <= z2 - z1
-        for width, height, depth in box.sizes
         for x1, y1, z1, x2, y2, z2 in container.spaces
+        if (limit := container.levels[container.find_level(y1)].max_weight) is None
+        or box.weight <= limit
+        for width, height, depth in box.sizes
     )
 
 
@@ -154,6 +170,17 @@ def _get_unit(values: Iterable[Fraction]) -> Fraction:
     return Fraction(gcd(*(int(value * denominator) for value in known)), denominator)
 
 
+class _Kind(NamedTuple):
+    """What makes two bins the same for the search."""
+
+    size: Size
+    max_weight: int | None
+    cost: int
+    fixed: tuple[Placed, ...]
+    shelves: tuple[tuple[int, int, int | None], ...]  # height, thickness, max_weight
+    zones: tuple[Space, ...]
+
+
 def make_problem(
     items: Sequence[Item],
     bins: Sequence[Bin],
@@ -164,6 +191,11 @@ def make_problem(
     everything = [*items, *(placement.item for placement in fixed)]
     lengths = [side for item in everything for side in item.size]
     lengths += [side for placement in fixed for side in placement.position]
+    for bin in bins:
+        for shelf in bin.shelves:
+            lengths += [shelf.height, shelf.thickness]
+        for zone in bin.blocked:
+            lengths += [*zone.position, *zone.size]
     length = _get_unit(Fraction(side) for side in lengths)
     heaviness = _get_unit(Fraction(item.weight) for item in everything)
     price = _get_unit(Fraction(bin.cost) for bin in bins)
@@ -171,6 +203,9 @@ def make_problem(
     def to_units(size: tuple[Decimal, Decimal, Decimal]) -> Size:
         width, height, depth = (int(Fraction(side) / length) for side in size)
         return width, height, depth
+
+    def weigh(limit: Decimal | None) -> int | None:
+        return None if limit is None else int(Fraction(limit) / heaviness)
 
     def join_equal(items: Sequence[Item]) -> tuple[Box, ...]:
         same: dict[tuple[tuple[Size, ...], int, bool, Fraction | None], list[int]] = {}
@@ -190,10 +225,9 @@ def make_problem(
     kinds = {n: kind for kind, box in enumerate(fixed_boxes) for n in box.items}
     fixed_left = enumerate(fixed)
 
-    same_bins: dict[tuple[Size, int | None, int, tuple[Placed, ...]], list[int]] = {}
+    same_bins: dict[_Kind, list[int]] = {}
     for n, bin in enumerate(bins):
-        limit = bin.max_weight
-        max_weight = None if limit is None else int(Fraction(limit) / heaviness)
+        max_weight = weigh(bin.max_weight)
         cost = int(Fraction(bin.cost) / price)
         inside = []
         for number, placement in islice(fixed_left, len(bin.fixed)):
@@ -203,10 +237,28 @@ def make_problem(
             if max_weight is not None:
                 max_weight -= fixed_boxes[kind].weight
         inside.sort(key=lambda placed: (placed.y, placed))
-        key = to_units(bin.size), max_weight, cost, tuple(inside)
+        shelves = [
+            (*to_units((s.height, s.thickness, Decimal(0)))[:2], weigh(s.max_weight))
+            for s in bin.shelves
+        ]
+        zones = [
+            Placed(0, *to_units(zone.position), *to_units(zone.size)).region
+            for zone in bin.blocked
+        ]
+        key = _Kind(
+            to_units(bin.size),
+            max_weight,
+            cost,
+            tuple(inside),
+            tuple(sorted(shelves, key=lambda shelf: shelf[0])),
+            tuple(sorted(zones)),
+        )
         same_bins.setdefault(key, []).append(n)
 
-    containers = [_make_container(*key, numbers) for key, numbers in same_bins.items()]
+    containers = [
+        _make_container(kind, fixed_boxes, numbers)
+        for kind, numbers in same_bins.items()
+    ]
     boxes = [b for b in join_equal(items) if any(holds(c, b) for c in containers)]
     containers = [c for c in containers if any(holds(c, box) for box in boxes)]
     available = sum(container.count for container in containers)
@@ -223,18 +275,50 @@ def make_problem(
 
 
 def _make_container(
-    size: Size,
-    max_weight: int | None,
-    cost: int,
-    fixed: tuple[Placed, ...],
-    bins: Sequence[int],
+    kind: _Kind, fixed_boxes: Sequence[Box], bins: Sequence[int]
 ) -> Container:
-    volume = prod(size)
-    spaces: list[Space] = [(0, 0, 0, *size)]
-    for placed in fixed:
-        volume -= prod(placed.size)
-        spaces = cut(spaces, placed.region)
-    return Container(size, volume, max_weight, cost, tuple(bins), fixed, tuple(spaces))
+    width, height, depth = kind.size
+    levels = []
+    taken = [placed.region for placed in kind.fixed]
+    floor, limit = 0, None
+    for start, thickness, max_weight in kind.shelves:
+        levels.append(Level(floor, start, limit))
+        floor, limit = start + thickness, max_weight
+        taken.append((0, start, 0, width, floor, depth))
+    levels.append(Level(floor, height, limit))
+
+    for placed in kind.fixed:
+        weight = fixed_boxes[placed.box].weight
+        levels = [
+            level._replace(max_weight=level.max_weight - weight)
+            if level.max_weight is not None and level.floor <= placed.y < level.ceiling
+            else level
+            for level in levels
+        ]
+
+    for zone in kind.zones:
+        parts = [zone]
+        for region in taken:
+            parts = [left for part in parts for left in subtract(part, region)]
+        taken += parts
+
+    volume = prod(kind.size)
+    spaces: list[Space] = [(0, 0, 0, *kind.size)]
+    for x1, y1, z1, x2, y2, z2 in taken:
+        volume -= (x2 - x1) * (y2 - y1) * (z2 - z1)
+        spaces = cut(spaces, (x1, y1, z1, x2, y2, z2))
+
+    return Container(
+        size=kind.size,
+        volume=volume,
+        max_weight=kind.max_weight,
+        cost=kind.cost,
+        bins=tuple(bins),
+        fixed=kind.fixed,
+        levels=tuple(levels),
+        taken=tuple(taken),
+        spaces=tuple(spaces),
+    )
 
 
 def count_placed(plan: Plan) -> Counter[int]:

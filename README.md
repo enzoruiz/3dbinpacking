@@ -153,6 +153,26 @@ The position is the lowest corner of the item: width, height and depth. The othe
 
 A bin is used only if something new goes in it. To fill a half loaded truck first, give it `cost=0`.
 
+### Add shelves, or keep a part empty
+
+```python
+from py3dbp import Shelf, Space
+
+shelf = Shelf(height=120, thickness=3, max_weight=500)
+aisle = Space((90, 0, 0), (60, 240, 600))  # room to walk
+container = Bin("Container", 240, 240, 600, shelves=[shelf], blocked=[aisle])
+
+result = pack([shoes] * 100, [container])
+print(result.is_complete)
+```
+
+```text
+True
+```
+
+- A `Shelf` covers the whole width and depth. Its `height` is from the floor to its lower side. The walls hold it, so fragile items can go under it. `max_weight` limits what is on it.
+- A blocked `Space` has a position and a size, and nothing goes in it. It does not hold anything either. For something solid that can hold items, such as a wheel arch, use `fixed`.
+
 ### Choose how an item can turn
 
 By default, it can turn in every direction.
@@ -251,7 +271,7 @@ See [the benchmarks](https://github.com/enzoruiz/3dbinpacking/blob/master/benchm
 
 ## What it does not do
 
-- It has no shelves yet.
+- It does not choose the height of the shelves: you give it.
 - It does not plan the loading: the order of the steps does not consider the door of a truck, or what goes out first.
 - With `time_limit`, the result depends on how fast your computer is, and a very short one can give a worse result than no limit. The first answer always finishes, even if it needs more time.
 

@@ -6,12 +6,12 @@ are exact and there is no tolerance.
 
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from decimal import Decimal
 from fractions import Fraction
 from math import lcm
 
-from .models import Bin, Goal, Placement
+from .models import Bin, Goal, Placement, Space
 from .result import PackedBin, PackingResult
 
 # In whole numbers: the lowest corner, then the opposite one.
@@ -71,8 +71,8 @@ def find_bin_problems(
     return _find_problems(bin, packed_bin.placements, Fraction(str(min_support)))
 
 
-def find_fixed_problems(bin: Bin) -> list[str]:
-    """Return the readable problems of the items that are already in a bin."""
+def find_empty_bin_problems(bin: Bin) -> list[str]:
+    """Return the readable problems of a bin before anything new goes in."""
     return _find_problems(bin, (), Fraction(0))
 
 
@@ -80,21 +80,84 @@ def _find_problems(
     bin: Bin, new: tuple[Placement, ...], support: Fraction
 ) -> list[str]:
     placements = bin.fixed + new
-    size, regions = _measure(bin, placements)
+    size, regions, shelves, zones = _measure(bin, placements)
+    floors = {0, *(region[4] for region in shelves)}
     contacts: Contacts = []
     if support > 0 or any(p.item.max_weight_on_top is not None for p in placements):
-        contacts = _find_contacts(regions)
+        contacts = _find_contacts(regions, floors)
 
     first_new = len(bin.fixed)  # the fixed ones do not need support
     return [
+        *([] if new else _check_empty_bin(bin, size, shelves, zones)),
         *_check_rotations(placements),
         *_check_bounds(placements, regions, size),
         *_check_overlaps(placements, regions),
+        *_check_taken(bin, placements, regions, shelves, zones),
         *_check_weight(bin, placements, "items" if new else "fixed items"),
-        *_check_support(new, regions[first_new:], contacts[first_new:], support),
-        *_check_stackable(placements, regions),
+        *_check_shelves(bin, placements, regions, shelves),
+        *_check_support(
+            new, regions[first_new:], contacts[first_new:], support, floors
+        ),
+        *_check_stackable(placements, regions, shelves),
         *_check_weight_on_top(placements, regions, contacts),
     ]
+
+
+def _check_empty_bin(
+    bin: Bin, size: Sequence[int], shelves: Sequence[Region], zones: Sequence[Region]
+) -> Iterator[str]:
+    for shelf, region in zip(bin.shelves, shelves, strict=True):
+        if region[4] > size[1]:
+            yield f"the shelf at {shelf.height:f} is out of the bin"
+    for first, second in sorted(_find_pairs(shelves, shelves)):
+        if first < second:
+            yield (
+                f"the shelf at {bin.shelves[second].height:f} overlaps "
+                f"the one at {bin.shelves[first].height:f}"
+            )
+    for zone, region in zip(bin.blocked, zones, strict=True):
+        if min(region) < 0 or any(region[n + 3] > size[n] for n in range(3)):
+            yield f"the blocked zone at {_describe_position(zone)} is out of the bin"
+
+
+def _check_taken(
+    bin: Bin,
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    shelves: Sequence[Region],
+    zones: Sequence[Region],
+) -> Iterator[str]:
+    """Look for items in the room of a shelf or of a blocked zone."""
+    for n, m in sorted(_find_pairs(regions, shelves)):
+        shelf = bin.shelves[m]
+        yield f"{_describe(placements[n])} overlaps the shelf at {shelf.height:f}"
+    for n, m in sorted(_find_pairs(regions, zones)):
+        zone = _describe_position(bin.blocked[m])
+        yield f"{_describe(placements[n])} is in the blocked zone at {zone}"
+
+
+def _check_shelves(
+    bin: Bin,
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    shelves: Sequence[Region],
+) -> Iterator[str]:
+    """Look for shelves with too much weight, until the next one."""
+    for shelf, region in zip(bin.shelves, shelves, strict=True):
+        if shelf.max_weight is None:
+            continue
+        top = region[4]
+        higher = [other[1] for other in shelves if other[1] >= top]
+        weight = sum(
+            Fraction(placement.item.weight)
+            for placement, (_, y, *_) in zip(placements, regions, strict=True)
+            if y >= top and (not higher or y < min(higher))
+        )
+        if weight > Fraction(shelf.max_weight):
+            yield (
+                f"the shelf at {shelf.height:f} holds more weight than its limit "
+                f"of {shelf.max_weight:f}"
+            )
 
 
 def _check_rotations(placements: Sequence[Placement]) -> Iterator[str]:
@@ -143,30 +206,35 @@ def _check_support(
     regions: Sequence[Region],
     contacts: Contacts,
     support: Fraction,
+    floors: Collection[int],
 ) -> Iterator[str]:
     if support <= 0:
         return
 
     for placement, region, below in zip(placements, regions, contacts, strict=True):
         x1, y1, z1, x2, _, z2 = region
-        if y1 != 0:  # not on the floor
+        if y1 not in floors:
             held = sum(area for _, area in below)
             if held < support * ((x2 - x1) * (z2 - z1)):
                 yield f"{_describe(placement)} has less support than {float(support)}"
 
 
 def _check_stackable(
-    placements: Sequence[Placement], regions: Sequence[Region]
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    shelves: Sequence[Region],
 ) -> Iterator[str]:
     fragile = [n for n, p in enumerate(placements) if not p.item.stackable]
     if not fragile:
         return
 
-    # All the room above each one, which has to be free.
-    ceiling = max(region[4] for region in regions) + 1
+    # All the room above each one, which has to be free until the next shelf.
+    highest = max(region[4] for region in regions) + 1
     above = []
     for n in fragile:
         x1, _, z1, x2, y2, z2 = regions[n]
+        over = [shelf[1] for shelf in shelves if shelf[1] >= y2]
+        ceiling = min(over, default=highest)
         above.append((x1, y2, z1, x2, ceiling, z2))
 
     for lower, upper in sorted(_find_pairs(above, regions)):
@@ -207,8 +275,12 @@ def _check_weight_on_top(
 
 
 def _describe(placement: Placement) -> str:
-    x, y, z = placement.position
-    return f"{placement.item.name} at ({x:f}, {y:f}, {z:f})"
+    return f"{placement.item.name} at {_describe_position(placement)}"
+
+
+def _describe_position(thing: Placement | Space) -> str:
+    x, y, z = thing.position
+    return f"({x:f}, {y:f}, {z:f})"
 
 
 def _to_whole(numbers: Iterable[Decimal]) -> list[int]:
@@ -220,22 +292,31 @@ def _to_whole(numbers: Iterable[Decimal]) -> list[int]:
 
 def _measure(
     bin: Bin, placements: Sequence[Placement]
-) -> tuple[list[int], list[Region]]:
-    """Return the size of the bin and the room of each item, in the same unit."""
-    numbers = list(bin.size)
-    for placement in placements:
-        numbers += placement.position
-        numbers += placement.size
-    whole = _to_whole(numbers)
+) -> tuple[list[int], list[Region], list[Region], list[Region]]:
+    """Return the size of the bin and the room of each item, shelf and blocked zone.
+
+    All of them are in the same unit.
+    """
+    zero = Decimal(0)
+    things = [(p.position, p.size) for p in placements]
+    things += [
+        ((zero, shelf.height, zero), (bin.width, shelf.thickness, bin.depth))
+        for shelf in bin.shelves
+    ]
+    things += [(zone.position, zone.size) for zone in bin.blocked]
+    whole = _to_whole(
+        [*bin.size, *(n for pair in things for side in pair for n in side)]
+    )
 
     regions = []
     for start in range(3, len(whole), 6):
         x, y, z, width, height, depth = whole[start : start + 6]
         regions.append((x, y, z, x + width, y + height, z + depth))
-    return whole[:3], regions
+    items, shelves = len(placements), len(placements) + len(bin.shelves)
+    return whole[:3], regions[:items], regions[items:shelves], regions[shelves:]
 
 
-def _find_contacts(regions: Sequence[Region]) -> Contacts:
+def _find_contacts(regions: Sequence[Region], floors: Collection[int]) -> Contacts:
     # Layers of one unit under each base and under each top. In whole numbers, they
     # only meet when the base and the top are at exactly the same height.
     bases = [(x1, y1 - 1, z1, x2, y1, z2) for x1, y1, z1, x2, _, z2 in regions]
@@ -244,7 +325,7 @@ def _find_contacts(regions: Sequence[Region]) -> Contacts:
     contacts: Contacts = [[] for _ in regions]
     for upper, lower in _find_pairs(bases, tops):
         a, b = regions[upper], regions[lower]
-        if a[1] != 0:  # the floor holds everything that is on it
+        if a[1] not in floors:  # the floor holds everything that is on it
             width = min(a[3], b[3]) - max(a[0], b[0])
             depth = min(a[5], b[5]) - max(a[2], b[2])
             contacts[upper].append((lower, width * depth))
