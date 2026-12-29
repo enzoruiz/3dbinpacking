@@ -1,45 +1,35 @@
-from py3dbp import Bin, Item, pack
+"""Pack the order of a shop, print the result, and make a page to see it in 3D."""
 
-bins = [
-    Bin("small-envelope", 11.5, 6.125, 0.25, 10),
-    Bin("large-envelope", 15.0, 12.0, 0.75, 15),
-    Bin("small-box", 8.625, 5.375, 1.625, 70.0),
-    Bin("medium-box", 11.0, 8.5, 5.5, 70.0),
-    Bin("medium-2-box", 13.625, 11.875, 3.375, 70.0),
-    Bin("large-box", 12.0, 12.0, 5.5, 70.0),
-    Bin("large-2-box", 23.6875, 11.75, 3.0, 70.0),
-]
+from pathlib import Path
 
-items = [
-    Item("50g [powder 1]", 3.9370, 1.9685, 1.9685, 1),
-    Item("50g [powder 2]", 3.9370, 1.9685, 1.9685, 2),
-    Item("50g [powder 3]", 3.9370, 1.9685, 1.9685, 3),
-    Item("250g [powder 4]", 7.8740, 3.9370, 1.9685, 4),
-    Item("250g [powder 5]", 7.8740, 3.9370, 1.9685, 5),
-    Item("250g [powder 6]", 7.8740, 3.9370, 1.9685, 6),
-    Item("250g [powder 7]", 7.8740, 3.9370, 1.9685, 7),
-    Item("250g [powder 8]", 7.8740, 3.9370, 1.9685, 8),
-    Item("250g [powder 9]", 7.8740, 3.9370, 1.9685, 9),
-]
+from py3dbp import UPRIGHT_ROTATIONS, Bin, Item, pack
 
-result = pack(items, bins)
+# name, width, height, depth, weight
+shoes = Item("Shoes", 33, 13, 21, 1.2)
+book = Item("Book", 24, 4, 17, 0.7)
+mug = Item("Mug", 12, 11, 12, 0.4)
+bottle = Item("Bottle", 9, 30, 9, 1.4, rotations=UPRIGHT_ROTATIONS)
+lamp = Item("Lamp", 20, 38, 20, 2.5, rotations=UPRIGHT_ROTATIONS, stackable=False)
 
-print(f"Bins used: {result.bins_used}")
-print(f"Proved to be the best result: {'yes' if result.is_optimal else 'no'}")
+# name, width, height, depth, max_weight
+small = Bin("Small box", 40, 30, 30, 15, cost=4)
+large = Bin("Large box", 60, 40, 40, 30, cost=9)
 
-for packed in result.bins:
-    print()
-    print(
-        f"{packed.bin.name}: {packed.volume_usage:.0%} full, "
-        f"weight {packed.total_weight}"
-    )
-    for placement in packed.placements:
-        position = ", ".join(str(value) for value in placement.position)
-        size = " x ".join(str(value) for value in placement.size)
-        print(f"  {placement.item.name:<16} at ({position}), size {size}")
+result = pack(
+    items=[shoes] * 5 + [book] * 8 + [mug] * 6 + [bottle] * 4 + [lamp],
+    bins=[small] * 5 + [large] * 5,
+    min_support=0.8,
+)
 
-if result.unplaced:
-    print()
-    print("Without a place:")
+if __name__ == "__main__":
+    print(f"{result.bins_used} boxes, with a cost of {result.cost}")
+    for packed in result.bins:
+        print(f"\n{packed.bin.name}: {packed.volume_usage:.0%} full")
+        for placement in packed.placements:
+            position = ", ".join(str(side) for side in placement.position)
+            print(f"  {placement.item.name:<7} at ({position})")
     for item in result.unplaced:
-        print(f"  {item.name}")
+        print(f"{item.name} has no place")
+
+    Path("result.html").write_text(result.to_html())
+    print("\nOpen result.html in your browser to see it in 3D.")

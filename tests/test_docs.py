@@ -52,4 +52,19 @@ def test_the_code_in_the_documents_runs(name, capsys):
 def test_the_example_runs(capsys):
     runpy.run_path(str(ROOT / "example.py"), run_name="__main__")
 
-    assert "large" in capsys.readouterr().out
+    assert "Large box" in capsys.readouterr().out
+    assert Path("result.html").exists()
+
+
+def test_the_order_of_the_readme_is_the_one_of_the_example():
+    """The pictures are of the example, so they have to show what the reader runs."""
+    example = (ROOT / "example.py").read_text(encoding="utf-8")
+    order = example[example.index("from pathlib") : example.index("if __name__")]
+    assert order.strip() in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_the_pictures_of_the_readme_exist():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    names = re.findall(r"!\[[^]]+\]\(\S+/master/(docs/[^)]+)\)", text)
+    assert len(names) == 4
+    assert all((ROOT / name).exists() for name in names)

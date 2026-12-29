@@ -32,7 +32,7 @@ and run `pre-commit install`. Commit with the virtual environment active.
   is correct.
 - If you change the search, run `python benchmarks/run.py` before and after, and put both
   results in the pull request.
-- The page of `to_html()` is in `py3dbp/web`. Its tests need Chrome or Chromium, and they are skipped without it.
+- The page of `to_html()` is in `py3dbp/web`. Its tests need Chrome or Chromium, and they are skipped without it. If the page looks different, run `python docs/make_images.py` to take the pictures of `README.md` again.
 - The Python code in `README.md` and `MIGRATION.md` runs as a test. If a block is for
   version 1.x, start it with ` ```python 1.x `.
 - If users will notice the change, add one short, plain line to the top version in
