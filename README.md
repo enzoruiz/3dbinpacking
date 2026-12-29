@@ -83,6 +83,13 @@ my_bin.get_total_weight()   # WEIGHT OF ITS ITEMS
 packer.to_dict()            # THE WHOLE RESULT, READY FOR json.dumps() - also my_bin.to_dict() and my_item.to_dict()
 ```
 
+See a bin in 3D. This needs matplotlib: `pip install "py3dbp[plot]"`.
+```
+figure = my_bin.plot()
+figure.savefig("bin.png")   # SAVE IT
+```
+To open it in a window instead, call `matplotlib.pyplot.show()` after `plot()`.
+
 Read positions and rotations from `my_bin.items`. With `distribute_items=False`, each bin has its own copies of the items, and only the last bin in `packer.bins` holds the objects you added.
 
 With `distribute_items=True`, `packer.items` also keeps only the items that did not fit in any bin.

@@ -9,6 +9,7 @@ More realistic packing.
 - **New:** keep items from floating with `pack(min_support=0.8)` (#24, #34, #35).
 - **New:** mark fragile items with `stackable=False`, so nothing goes on top of them (#44).
 - **New:** limit how much weight an item can hold with `max_weight_on_top` (#44).
+- **New:** see a bin in 3D with `plot()`. Install it with `pip install "py3dbp[plot]"`.
 
 ## 1.3.0 (2026-12-28)
 
