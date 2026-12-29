@@ -1,11 +1,12 @@
 """The problem in whole numbers, and the plans that answer it.
 
 Whole numbers are exact and fast. All sizes share one unit, the largest that measures
-every item. Items can always be pushed against each other, so a bin loses nothing by
-being measured in that unit, rounded down. The physical rules are the exception: a
-position between two units can share the weight better. The search does not look at
-those, and it never says that they are impossible: the bounds and the exhaustive search
-prove things without the physical rules.
+every item and where the fixed ones, the shelves and the blocked zones start and end.
+Items can always be pushed against each other or against one of those, so a bin loses
+nothing by being measured in that unit, rounded down. The physical rules are the
+exception: a position between two units can share the weight better. The search does not
+look at those, and it never says that they are impossible: the bounds and the exhaustive
+search prove things without the physical rules.
 
 The axes are (width, height, depth) and the height is vertical.
 """
@@ -15,9 +16,11 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from itertools import islice
 from math import gcd, lcm, prod
 from typing import NamedTuple
 
+from .._spaces import Space, cut, subtract
 from ..models import Bin, Goal, Item
 
 Size = tuple[int, int, int]
@@ -32,26 +35,13 @@ class Box:
     weight: int
     stackable: bool
     max_load: Fraction | None  # in the unit of weight
+    group: int | None  # only if there is a rule about it
+    only_in: frozenset[str] | None  # the names of the containers
     items: tuple[int, ...]  # where they are in the list of the caller
 
     @property
     def count(self) -> int:
         return len(self.items)
-
-
-@dataclass(frozen=True, slots=True)
-class Container:
-    """Bins that are the same for the search."""
-
-    size: Size
-    volume: int
-    max_weight: int | None
-    cost: int
-    bins: tuple[int, ...]  # where they are in the list of the caller
-
-    @property
-    def count(self) -> int:
-        return len(self.bins)
 
 
 class Placed(NamedTuple):
@@ -62,6 +52,48 @@ class Placed(NamedTuple):
     width: int
     height: int
     depth: int
+
+    @property
+    def size(self) -> Size:
+        return self.width, self.height, self.depth
+
+    @property
+    def region(self) -> Space:
+        _, x, y, z, width, height, depth = self
+        return x, y, z, x + width, y + height, z + depth
+
+
+class Level(NamedTuple):
+    """A part of a container between two shelves, or between one and the floor."""
+
+    floor: int
+    ceiling: int
+    max_weight: int | None  # that can still go in
+
+
+@dataclass(frozen=True, slots=True)
+class Container:
+    """Bins that are the same for the search."""
+
+    size: Size
+    volume: int  # that is empty
+    max_weight: int | None  # that can still go in
+    cost: int
+    name: str | None  # only if a box needs it
+    refused: frozenset[int]  # the groups that cannot go in, for what is fixed
+    bins: tuple[int, ...]  # where they are in the list of the caller
+    fixed: tuple[Placed, ...]  # already in, the lowest first
+    levels: tuple[Level, ...]  # the lowest first
+    taken: tuple[Space, ...]  # all that is not empty, in parts that do not overlap
+    spaces: tuple[Space, ...]  # the largest empty ones, as in py3dbp._spaces
+
+    @property
+    def count(self) -> int:
+        return len(self.bins)
+
+    def find_level(self, y: int) -> int:
+        """Return the number of the level where something starts."""
+        return sum(level.floor <= y for level in self.levels) - 1
 
 
 class Load(NamedTuple):
@@ -87,7 +119,12 @@ class Problem:
     """Items that fit in no bin and bins that hold no item are already out."""
 
     boxes: tuple[Box, ...]
+    fixed_boxes: tuple[Box, ...]  # with negative numbers, to count from the end
     containers: tuple[Container, ...]
+    rivals: tuple[
+        frozenset[int], ...
+    ]  # for each group, the ones that it goes apart from
+    together: frozenset[int]  # the groups that go in one container, or stay out
     max_containers: int  # how many a plan can use, at most
     min_support: Fraction
     length_unit: Fraction
@@ -99,11 +136,25 @@ class Problem:
         return sum(box.volume * box.count for box in self.boxes)
 
     @property
+    def all_boxes(self) -> tuple[Box, ...]:
+        return self.boxes + self.fixed_boxes
+
+    @property
     def has_physics(self) -> bool:
         """Tell if a box can be refused where there is room for it."""
         return self.min_support > 0 or any(
-            not box.stackable or box.max_load is not None for box in self.boxes
+            not box.stackable or box.max_load is not None for box in self.all_boxes
         )
+
+    @property
+    def has_groups(self) -> bool:
+        """Tell if some box cannot go with others, or in some container."""
+        return any(
+            box.group is not None or box.only_in is not None for box in self.boxes
+        )
+
+    def are_apart(self, one: Box, other: Box) -> bool:
+        return one.group is not None and other.group in self.rivals[one.group]
 
     def score(self, plan: Plan) -> Score:
         used = [self.containers[load.container] for load in plan]
@@ -115,14 +166,23 @@ class Problem:
         )
 
 
-def fits(size: Size, container: Container) -> bool:
-    return all(a <= b for a, b in zip(size, container.size, strict=True))
+def accepts(container: Container, box: Box) -> bool:
+    """Tell if a box can go in a container, whatever their sizes are."""
+    return (
+        box.only_in is None or container.name in box.only_in
+    ) and box.group not in container.refused
 
 
 def holds(container: Container, box: Box) -> bool:
     """Tell if a box fits in a container when it is alone."""
-    return any(fits(size, container) for size in box.sizes) and (
-        container.max_weight is None or box.weight <= container.max_weight
+    if container.max_weight is not None and box.weight > container.max_weight:
+        return False
+    return accepts(container, box) and any(
+        width <= x2 - x1 and height <= y2 - y1 and depth <= z2 - z1
+        for x1, y1, z1, x2, y2, z2 in container.spaces
+        if (limit := container.levels[container.find_level(y1)].max_weight) is None
+        or box.weight <= limit
+        for width, height, depth in box.sizes
     )
 
 
@@ -135,58 +195,215 @@ def _get_unit(values: Iterable[Fraction]) -> Fraction:
     return Fraction(gcd(*(int(value * denominator) for value in known)), denominator)
 
 
+# What makes two items the same: the values of a box, without volume and items.
+_Same = tuple[
+    tuple[Size, ...],
+    int,
+    bool,
+    Fraction | None,
+    int | None,
+    frozenset[str] | None,
+]
+
+
+class _Kind(NamedTuple):
+    """What makes two bins the same for the search."""
+
+    size: Size
+    max_weight: int | None
+    cost: int
+    fixed: tuple[Placed, ...]
+    shelves: tuple[tuple[int, int, int | None], ...]  # height, thickness, max_weight
+    zones: tuple[Space, ...]
+    name: str | None
+    refused: frozenset[int]
+
+
 def make_problem(
     items: Sequence[Item],
     bins: Sequence[Bin],
     goal: Goal = Goal.FEWEST_BINS,
     min_support: Fraction = Fraction(0),
+    apart: Sequence[tuple[str, str]] = (),
+    together: Sequence[str] = (),
 ) -> Problem:
-    length = _get_unit(Fraction(side) for item in items for side in item.size)
-    heaviness = _get_unit(Fraction(item.weight) for item in items)
+    fixed = [placement for bin in bins for placement in bin.fixed]
+    everything = [*items, *(placement.item for placement in fixed)]
+    lengths = [side for item in everything for side in item.size]
+    lengths += [side for placement in fixed for side in placement.position]
+    for bin in bins:
+        for shelf in bin.shelves:
+            lengths += [shelf.height, shelf.thickness]
+        for zone in bin.blocked:
+            lengths += [*zone.position, *zone.size]
+    length = _get_unit(Fraction(side) for side in lengths)
+    heaviness = _get_unit(Fraction(item.weight) for item in everything)
     price = _get_unit(Fraction(bin.cost) for bin in bins)
 
     def to_units(size: tuple[Decimal, Decimal, Decimal]) -> Size:
         width, height, depth = (int(Fraction(side) / length) for side in size)
         return width, height, depth
 
-    same_items: dict[tuple[tuple[Size, ...], int, bool, Fraction | None], list[int]]
-    same_items = {}
-    for n, item in enumerate(items):
-        sizes = {to_units(rotation.apply(item.size)) for rotation in item.rotations}
-        weight = int(Fraction(item.weight) / heaviness)
-        limit = item.max_weight_on_top
-        max_load = None if limit is None else Fraction(limit) / heaviness
-        key = (tuple(sorted(sizes)), weight, item.stackable, max_load)
-        same_items.setdefault(key, []).append(n)
+    def weigh(limit: Decimal | None) -> int | None:
+        return None if limit is None else int(Fraction(limit) / heaviness)
 
-    boxes = [
-        Box(sizes, prod(sizes[0]), weight, stackable, max_load, tuple(numbers))
-        for (sizes, weight, stackable, max_load), numbers in same_items.items()
-    ]
+    # The groups without a rule are not needed, so that more items are equal.
+    named = dict.fromkeys(name for pair in apart for name in pair)
+    groups = {name: n for n, name in enumerate(named | dict.fromkeys(together))}
+    rivals = [frozenset[int]() for _ in groups]
+    for one, other in apart:
+        rivals[groups[one]] |= {groups[other]}
+        rivals[groups[other]] |= {groups[one]}
+    names = frozenset(bin.name for bin in bins)
+    needed = {name for item in items for name in item.only_in or ()}
+    homes = {
+        groups[name]: n
+        for name in together
+        for n, bin in enumerate(bins)
+        if any(p.item.group == name for p in bin.fixed)
+    }
 
-    same_bins: dict[tuple[Size, int | None, int], list[int]] = {}
+    def join_equal(items: Sequence[Item]) -> tuple[Box, ...]:
+        same: dict[_Same, list[int]] = {}
+        for n, item in enumerate(items):
+            sizes = {to_units(rotation.apply(item.size)) for rotation in item.rotations}
+            weight = int(Fraction(item.weight) / heaviness)
+            limit = item.max_weight_on_top
+            max_load = None if limit is None else Fraction(limit) / heaviness
+            group = None if item.group is None else groups.get(item.group)
+            only_in = None if item.only_in is None else names.intersection(item.only_in)
+            shape = tuple(sorted(sizes))
+            key = shape, weight, item.stackable, max_load, group, only_in
+            same.setdefault(key, []).append(n)
+        return tuple(
+            Box(key[0], prod(key[0][0]), *key[1:], tuple(numbers))
+            for key, numbers in same.items()
+        )
+
+    fixed_boxes = join_equal([placement.item for placement in fixed])
+    kinds = {n: kind for kind, box in enumerate(fixed_boxes) for n in box.items}
+    fixed_left = enumerate(fixed)
+
+    same_bins: dict[_Kind, list[int]] = {}
     for n, bin in enumerate(bins):
-        limit = bin.max_weight
-        max_weight = None if limit is None else int(Fraction(limit) / heaviness)
+        max_weight = weigh(bin.max_weight)
         cost = int(Fraction(bin.cost) / price)
-        same_bins.setdefault((to_units(bin.size), max_weight, cost), []).append(n)
+        refused = {group for group, home in homes.items() if home != n}
+        inside = []
+        for number, placement in islice(fixed_left, len(bin.fixed)):
+            kind = kinds[number] - len(fixed_boxes)
+            position, size = to_units(placement.position), to_units(placement.size)
+            inside.append(Placed(kind, *position, *size))
+            box = fixed_boxes[kind]
+            if max_weight is not None:
+                max_weight -= box.weight
+            if box.group is not None:
+                refused |= rivals[box.group]
+        inside.sort(key=lambda placed: (placed.y, placed))
+        shelves = [
+            (*to_units((s.height, s.thickness, Decimal(0)))[:2], weigh(s.max_weight))
+            for s in bin.shelves
+        ]
+        zones = [
+            Placed(0, *to_units(zone.position), *to_units(zone.size)).region
+            for zone in bin.blocked
+        ]
+        key = _Kind(
+            to_units(bin.size),
+            max_weight,
+            cost,
+            tuple(inside),
+            tuple(sorted(shelves, key=lambda shelf: shelf[0])),
+            tuple(sorted(zones)),
+            bin.name if bin.name in needed else None,
+            frozenset(refused),
+        )
+        same_bins.setdefault(key, []).append(n)
 
     containers = [
-        Container(size, prod(size), max_weight, cost, tuple(numbers))
-        for (size, max_weight, cost), numbers in same_bins.items()
+        _make_container(kind, fixed_boxes, numbers)
+        for kind, numbers in same_bins.items()
     ]
-
-    boxes = [box for box in boxes if any(holds(c, box) for c in containers)]
+    boxes = [b for b in join_equal(items) if any(holds(c, b) for c in containers)]
+    for name in together:
+        given = sum(item.group == name for item in items)
+        group = [box for box in boxes if box.group == groups[name]]
+        if sum(box.count for box in group) < given or not any(
+            _can_hold_all(container, group) for container in containers
+        ):
+            boxes = [box for box in boxes if box.group != groups[name]]
     containers = [c for c in containers if any(holds(c, box) for box in boxes)]
     available = sum(container.count for container in containers)
 
     return Problem(
         boxes=tuple(boxes),
+        fixed_boxes=fixed_boxes,
         containers=tuple(containers),
+        rivals=tuple(rivals),
+        together=frozenset(groups[name] for name in together),
         max_containers=min(available, 1) if goal is Goal.FILL_BIN else available,
         min_support=min_support,
         length_unit=length,
         cost_unit=price,
+    )
+
+
+def _can_hold_all(container: Container, boxes: Sequence[Box]) -> bool:
+    """Tell if some boxes could go together in a container. It can be wrong if True."""
+    weight = sum(box.weight * box.count for box in boxes)
+    return (
+        all(holds(container, box) for box in boxes)
+        and sum(box.volume * box.count for box in boxes) <= container.volume
+        and (container.max_weight is None or weight <= container.max_weight)
+    )
+
+
+def _make_container(
+    kind: _Kind, fixed_boxes: Sequence[Box], bins: Sequence[int]
+) -> Container:
+    width, height, depth = kind.size
+    levels = []
+    taken = [placed.region for placed in kind.fixed]
+    floor, limit = 0, None
+    for start, thickness, max_weight in kind.shelves:
+        levels.append(Level(floor, start, limit))
+        floor, limit = start + thickness, max_weight
+        taken.append((0, start, 0, width, floor, depth))
+    levels.append(Level(floor, height, limit))
+
+    for placed in kind.fixed:
+        weight = fixed_boxes[placed.box].weight
+        levels = [
+            level._replace(max_weight=level.max_weight - weight)
+            if level.max_weight is not None and level.floor <= placed.y < level.ceiling
+            else level
+            for level in levels
+        ]
+
+    for zone in kind.zones:
+        parts = [zone]
+        for region in taken:
+            parts = [left for part in parts for left in subtract(part, region)]
+        taken += parts
+
+    volume = prod(kind.size)
+    spaces: list[Space] = [(0, 0, 0, *kind.size)]
+    for x1, y1, z1, x2, y2, z2 in taken:
+        volume -= (x2 - x1) * (y2 - y1) * (z2 - z1)
+        spaces = cut(spaces, (x1, y1, z1, x2, y2, z2))
+
+    return Container(
+        size=kind.size,
+        volume=volume,
+        max_weight=kind.max_weight,
+        cost=kind.cost,
+        name=kind.name,
+        refused=kind.refused,
+        bins=tuple(bins),
+        fixed=kind.fixed,
+        levels=tuple(levels),
+        taken=tuple(taken),
+        spaces=tuple(spaces),
     )
 
 

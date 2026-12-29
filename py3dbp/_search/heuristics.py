@@ -17,7 +17,7 @@ from random import Random
 
 from .._spaces import Space
 from .budget import Budget, BudgetExhausted
-from .loading import Block, Loading, find_blocks
+from .loading import Block, Loading, Physics, find_blocks
 from .problem import Plan, Problem, Size
 
 
@@ -226,13 +226,21 @@ class _Builder:
         self.rng = rng
         self.spent: float = 0
         self._has_physics = problem.has_physics
+        self._has_groups = problem.has_groups
+        # The boxes that go in different containers, even if they are equal.
+        self._alone = [problem.are_apart(box, box) for box in problem.boxes]
+        members: dict[int | None, list[int]] = {}
+        for n, box in enumerate(problem.boxes):
+            if box.group in problem.together:
+                members.setdefault(box.group, []).append(n)
+        self._together = list(members.values())
         # The units of each step come from measuring it. If they are not right the
         # results are still correct, but the time without a limit is not as expected.
         # What it costs to compare a new box with one that is already placed.
         self._check_cost = 0.15
         if problem.min_support:
             self._check_cost += 0.1
-        if any(box.max_load is not None for box in problem.boxes):
+        if any(box.max_load is not None for box in problem.all_boxes):
             self._check_cost += 0.25
         self._volumes = [box.volume for box in problem.boxes]
         self._weights = [box.weight for box in problem.boxes]
@@ -241,11 +249,21 @@ class _Builder:
             [tuple(sorted({size[axis] for size in box.sizes})) for box in problem.boxes]
             for axis in range(3)
         ]
+        # What is fixed in each container is looked at only once.
+        self._physics = [
+            Physics(problem, n) if self._has_physics else None
+            for n in range(len(problem.containers))
+        ]
         # The cheapest first, so the first one that takes everything is the best.
         self._containers = sorted(
             range(len(problem.containers)),
             key=lambda n: (problem.containers[n].cost, problem.containers[n].volume, n),
         )
+
+    def start(self, container: int, smallest: Size) -> Loading:
+        """Return a container with only what is fixed in it."""
+        physics = self._physics[container]
+        return Loading(self.problem, container, smallest, physics)
 
     def spend(self, units: float) -> None:
         """Use some budget. One unit is about a millionth of a second."""
@@ -279,7 +297,7 @@ class _Builder:
                 if not available[number]:
                     continue
                 rest = left[:]
-                loading = Loading(self.problem, number, smallest)
+                loading = self.start(number, smallest)
                 self.fill(loading, rest, rule)
                 if not loading.blocks:
                     continue
@@ -306,6 +324,57 @@ class _Builder:
 
     def fill(self, loading: Loading, left: list[int], rule: Rule) -> None:
         """Place boxes until no more fit, and take them out of left."""
+        groups = [boxes for boxes in self._together if left[boxes[0]]]
+        if not groups:
+            self._fill(loading, left, rule)
+            return
+
+        # First the ones that go together, because they are the hardest to place.
+        def get_importance(boxes: list[int]) -> tuple[int, list[int]]:
+            volume = sum(self._volumes[n] * left[n] for n in boxes)
+            return self._change(volume, rule.noise), boxes
+
+        for boxes in sorted(groups, key=get_importance, reverse=True):
+            self._fill_group(loading, left, rule, boxes)
+        others = left[:]
+        for boxes in groups:
+            for n in boxes:
+                others[n] = 0
+        before = others[:]
+        self._fill(loading, others, rule)
+        for n, count in enumerate(before):
+            left[n] -= count - others[n]
+
+    def _fill_group(
+        self, loading: Loading, left: list[int], rule: Rule, boxes: list[int]
+    ) -> None:
+        """Place some boxes if all of them fit, or none."""
+        self.spend(len(boxes))
+        if not all(loading.accepts(n) for n in boxes):
+            return
+        weight = sum(self._weights[n] * left[n] for n in boxes)
+        if loading.weight_left is not None and weight > loading.weight_left:
+            return
+        volume = sum(self._volumes[n] * left[n] for n in boxes)
+        room = self.problem.containers[loading.container].volume - loading.used_volume
+        if volume > room:
+            return
+
+        wanted = [0] * len(left)
+        for n in boxes:
+            wanted[n] = left[n]
+        # In a copy, because it takes out the spaces where these boxes do not fit.
+        new = loading.copy()
+        self.spend(5 + 0.02 * len(loading.spaces))
+        self._fill(new, wanted, rule)
+        if any(wanted):
+            return
+        for n in boxes:
+            left[n] = 0
+        for block in new.blocks[len(loading.blocks) :]:
+            self.place(loading, block)
+
+    def _fill(self, loading: Loading, left: list[int], rule: Rule) -> None:
         reach = [
             _Reach(
                 [(row, n) for row, n in zip(sides, left, strict=True) if n],
@@ -330,7 +399,7 @@ class _Builder:
     ) -> None:
         options: list[_Option] = []
         for number, box in enumerate(self.problem.boxes):
-            if left[number]:
+            if left[number] and (not self._has_groups or loading.accepts(number)):
                 value = self._change(box.volume, rule.noise)
                 options += [
                     (value * left[number], number, *size, value) for size in box.sizes
@@ -361,7 +430,13 @@ class _Builder:
                 loading.spaces += changed
             self.place(loading, block)
             left[block.box] -= block.boxes
-            if not left[block.box]:
+            if self._has_groups:
+                options = [
+                    option
+                    for option in options
+                    if left[option[1]] and loading.accepts(option[1])
+                ]
+            elif not left[block.box]:
                 options = [option for option in options if left[option[1]]]
 
     def _find_block(
@@ -378,8 +453,9 @@ class _Builder:
         space_width, space_height, space_depth = x2 - x1, y2 - y1, z2 - z1
         room = space_width * space_height * space_depth
         reach_x, reach_y, reach_z = reach
-        weight_left = loading.weight_left
+        weight_left = loading.get_weight_left(y1)
         weights = self._weights
+        alone = self._alone
         by_room = rule.fit is Fit.ROOM
         single = self._has_physics
         skipped = rule.skipped
@@ -400,7 +476,7 @@ class _Builder:
             if skipped and random() < skipped:
                 continue
 
-            count = left[box]
+            count = 1 if alone[box] else left[box]
             if weight_left is not None and weights[box] * count > weight_left:
                 count = weight_left // weights[box]
                 if not count:
@@ -490,7 +566,7 @@ class _Builder:
 
         numbers = [number for number, count in enumerate(left) if count]
         for number in sorted(numbers, key=get_importance, reverse=True):
-            while left[number]:
+            while left[number] and (not self._has_groups or loading.accepts(number)):
                 block = self._find_space(loading, number, rule)
                 if block is None:
                     break
@@ -513,6 +589,9 @@ class _Builder:
             space_width, space_height, space_depth = x2 - x1, y2 - y1, z2 - z1
             position = space[first], space[second], space[third]
             if by_position and best is not None and position > best_value[:3]:
+                continue
+            weight_left = loading.get_weight_left(y1)
+            if weight_left is not None and box.weight > weight_left:
                 continue
             for width, height, depth in box.sizes:
                 if width > space_width or height > space_height or depth > space_depth:
@@ -557,7 +636,9 @@ class _Improvement:
     def start(self, plan: Plan) -> None:
         for load in plan:
             blocks = find_blocks(self._problem, load)
-            self._loadings.append(self._refill(load.container, blocks, self._left))
+            loading = self._refill(load.container, blocks, self._left)
+            if loading.blocks:  # it can refuse all that the exhaustive search placed
+                self._loadings.append(loading)
             for block in blocks:
                 self._left[block.box] -= block.boxes
         self.best = self._loadings
@@ -696,6 +777,12 @@ class _Improvement:
             kept = [blocks[n] for n in rest]
             removed = [blocks[n] for n in sorted(nearest[: len(blocks) - len(rest)])]
 
+        boxes = self._problem.boxes
+        together = self._problem.together
+        broken = {boxes[block.box].group for block in removed} & together
+        if broken:  # what goes together goes out together
+            removed += [b for b in kept if boxes[b.box].group in broken]
+            kept = [b for b in kept if boxes[b.box].group not in broken]
         for block in removed:
             left[block.box] += block.boxes
         if loadings and random.random() < 0.8:
@@ -707,12 +794,25 @@ class _Improvement:
             loadings.append(new)
 
     def _refill(self, container: int, blocks: list[Block], left: list[int]) -> Loading:
-        """Place blocks again. One that has lost its support goes to left."""
+        """Place blocks again. One that has lost its support goes to left.
+
+        If it has to be with others, they go to left too, and it starts again.
+        """
+        boxes = self._problem.boxes
         smallest = self._builder.find_smallest(left)
-        loading = Loading(self._problem, container, smallest)
-        for block in blocks:
-            if loading.allows(block):
-                self._builder.place(loading, block)
-            else:
+        while True:
+            loading = self._builder.start(container, smallest)
+            lost = []
+            for block in blocks:
+                if loading.allows(block):
+                    self._builder.place(loading, block)
+                else:
+                    lost.append(block)
+            broken = {boxes[block.box].group for block in lost} & self._problem.together
+            if broken:
+                lost = [block for block in blocks if boxes[block.box].group in broken]
+                blocks = [b for b in blocks if boxes[b.box].group not in broken]
+            for block in lost:
                 left[block.box] += block.boxes
-        return loading
+            if not broken:
+                return loading

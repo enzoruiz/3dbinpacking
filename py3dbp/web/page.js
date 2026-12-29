@@ -18,14 +18,17 @@
   let step = 0; // how many items are shown
   let selected = -1;
   let hovered = -1;
-  let hidden = new Set(); // kinds
+  let hidden = new Set(); // kinds, and types of extras
   let seeThrough = false;
   let viewName = "3d"; // empty when the user has turned the bin
 
   let bin = null;
-  let boxes = []; // the items of the bin, from 0 to 1: [x1, y1, z1, x2, y2, z2]
+  // After the items of the bin come the extras: what is fixed, the shelves and the zones
+  // that stay empty. They count from the last item on, and they are not steps.
+  let boxes = []; // each of them, from 0 to 1: [x1, y1, z1, x2, y2, z2]
   let room = [1, 1, 1]; // the size of the bin in the same unit
-  let rows = []; // the buttons of the list of items
+  let rows = []; // the buttons of the list, for the items and the extras
+  let checks = []; // the boxes to hide a kind, and which one: [input, kind]
 
   function make(tag, text, className) {
     const element = document.createElement(tag);
@@ -66,11 +69,21 @@
     return "rgb(" + color.map((value) => Math.round(value * 255)).join(",") + ")";
   }
 
+  const EXTRAS = { fixed: "Already there", shelf: "Shelves", zone: "Keep empty" };
+  const FIXED_COLOR = [98, 103, 112].map((value) => value / 255);
+
   function makeSwatch(kind) {
     const swatch = make("i", undefined, "color");
-    swatch.style.background = toCss(getColor(kind));
+    if (Object.hasOwn(EXTRAS, kind)) swatch.classList.add(kind);
+    if (kind === "fixed") swatch.style.background = toCss(FIXED_COLOR);
+    else if (!Object.hasOwn(EXTRAS, kind)) swatch.style.background = toCss(getColor(kind));
     return swatch;
   }
+
+  /** Return an extra, or undefined if the number is of an item. */
+  const getExtra = (number) => bin.extras[number - bin.items.length];
+  const getKind = (number) => getExtra(number)?.type ?? bin.items[number][0];
+  const getName = (number) => getExtra(number)?.name ?? data.kinds[bin.items[number][0]].name;
 
   // The lists
 
@@ -91,7 +104,7 @@
 
     for (const item of data.unplaced) {
       const row = make("li", item.count + TIMES + item.name + " ");
-      row.append(make("small", item.size.join(TIMES)));
+      row.append(make("small", item.size.join(TIMES) + " \u00b7 " + item.reason));
       get("unplaced-list").append(row);
     }
     get("unplaced").hidden = !left;
@@ -143,7 +156,9 @@
     const size = bin.size.map(Number);
     const unit = Math.max(...size);
     room = size.map((side) => side / unit);
-    boxes = bin.items.map(([, position, sides]) => {
+    const places = bin.items.map(([, position, sides]) => [position, sides]);
+    places.push(...bin.extras.map((extra) => [extra.position, extra.size]));
+    boxes = places.map(([position, sides]) => {
       const low = position.map((value) => Number(value) / unit);
       return [...low, ...sides.map((value, axis) => low[axis] + Number(value) / unit)];
     });
@@ -156,6 +171,8 @@
       count(bin.items.length, "item", "items"),
       "weight " + bin.weight + limit,
     ];
+    const already = bin.extras.filter(({ type }) => type === "fixed").length;
+    if (already) facts.splice(3, 0, already + " already there");
     get("bin-data").textContent = facts.join(" \u00b7 ");
     get("view").setAttribute("aria-label", "3D view of " + bin.name + ": " + facts.join(", "));
     for (const [n, button] of get("bin-list").querySelectorAll("button").entries()) {
@@ -164,9 +181,11 @@
     }
 
     const amounts = new Map();
-    for (const [kind] of bin.items) amounts.set(kind, (amounts.get(kind) || 0) + 1);
+    for (let n = 0; n < boxes.length; n++) {
+      amounts.set(getKind(n), (amounts.get(getKind(n)) || 0) + 1);
+    }
     // With the name, and what else is needed to tell it from the others.
-    const kinds = [...amounts.keys()].map((kind) => data.kinds[kind]);
+    const kinds = [...new Set(bin.items.map(([kind]) => kind))].map((kind) => data.kinds[kind]);
     const describe = ({ name, size, weight }) => {
       const equal = kinds.filter((other) => other.name === name);
       const sizes = new Set(equal.map((other) => other.size.join()));
@@ -174,6 +193,7 @@
       return sizes.size < equal.length ? text + ", weight " + weight : text;
     };
     get("kinds").open = amounts.size <= 12; // a very long list is in the way
+    checks = [];
     get("kind-list").replaceChildren(
       ...[...amounts].map(([kind, amount]) => {
         const label = make("label", undefined, "check");
@@ -181,13 +201,14 @@
         box.type = "checkbox";
         box.checked = true;
         box.dataset.kind = kind;
+        checks.push([box, kind]);
         box.addEventListener("change", () => {
           if (box.checked) hidden.delete(kind);
           else hidden.add(kind);
           if (selected >= 0 && !isShown(selected)) selected = -1;
           changed();
         });
-        const text = describe(data.kinds[kind]);
+        const text = EXTRAS[kind] ?? describe(data.kinds[kind]);
         label.append(box, makeSwatch(kind), make("span", text), make("em", String(amount)));
         const row = make("li");
         row.append(label);
@@ -195,14 +216,18 @@
       }),
     );
 
-    rows = bin.items.map(([kind, position, sides], n) => {
+    rows = places.map(([position, sides], n) => {
+      const extra = getExtra(n);
+      const kind = getKind(n);
       const button = make("button");
       button.type = "button";
+      const weight = extra ? extra.weight : data.kinds[kind].weight;
+      const heavy = weight === undefined ? "" : (kind === "shelf" ? ", holds " : ", weight ") + weight;
       button.append(
         makeSwatch(kind),
-        make("b", n + 1 + ". " + data.kinds[kind].name),
+        make("b", (extra ? "" : n + 1 + ". ") + getName(n)),
         make("small", "at " + position.join(", ")),
-        make("small", "size " + sides.join(TIMES) + ", weight " + data.kinds[kind].weight),
+        make("small", "size " + sides.join(TIMES) + heavy),
       );
       button.addEventListener("click", () => {
         select(n === selected ? -1 : n);
@@ -211,10 +236,14 @@
       return button;
     });
     get("item-list").replaceChildren(
-      ...rows.map((button) => {
+      ...rows.flatMap((button, n) => {
         const row = make("li");
         row.append(button);
-        return row;
+        const extra = getExtra(n);
+        if (!extra || getExtra(n - 1)?.type === extra.type) return [row];
+        const title = make("li", undefined, "part");
+        title.append(make("h3", EXTRAS[extra.type]));
+        return [title, row];
       }),
     );
     get("step").max = bin.items.length;
@@ -225,28 +254,33 @@
     const wanted = get("search").value.trim().toLowerCase();
     let found = 0;
     rows.forEach((button, n) => {
-      const isFound = data.kinds[bin.items[n][0]].name.toLowerCase().includes(wanted);
+      const isFound = getName(n).toLowerCase().includes(wanted);
       button.parentElement.hidden = !isFound;
       found += isFound;
     });
+    for (const title of get("item-list").querySelectorAll(".part")) {
+      let row = title.nextElementSibling;
+      while (row && row.hidden && row.className !== "part") row = row.nextElementSibling;
+      title.hidden = !row || row.className === "part";
+    }
     get("no-items").hidden = found > 0;
   }
 
   function isShown(number) {
-    return number < step && !hidden.has(bin.items[number][0]);
+    return (number < step || number >= bin.items.length) && !hidden.has(getKind(number));
   }
 
   function select(number) {
     selected = number;
     if (number < 0) return;
     // An item that is selected has to be visible.
-    step = Math.max(step, number + 1);
-    hidden.delete(bin.items[number][0]);
+    if (!getExtra(number)) step = Math.max(step, number + 1);
+    hidden.delete(getKind(number));
   }
 
   function setStep(value) {
     step = Math.max(0, Math.min(bin.items.length, value));
-    if (selected >= step) selected = -1;
+    if (selected >= 0 && !isShown(selected)) selected = -1;
     changed();
   }
 
@@ -259,9 +293,7 @@
     get("step-text").textContent = step + " of " + total + (total === 1 ? " item" : " items");
     get("less").disabled = step === 0;
     get("more").disabled = step === total;
-    for (const box of get("kind-list").querySelectorAll("input")) {
-      box.checked = !hidden.has(Number(box.dataset.kind));
-    }
+    for (const [box, kind] of checks) box.checked = !hidden.has(kind);
     rows.forEach((button, n) => {
       if (n === selected) button.setAttribute("aria-current", "true");
       else button.removeAttribute("aria-current");
@@ -271,17 +303,25 @@
     get("selected").hidden = selected < 0;
     let status = "";
     if (selected >= 0) {
-      const [kind, position, sides, rotation] = bin.items[selected];
-      const { name, weight } = data.kinds[kind];
-      get("selected-title").textContent = selected + 1 + ". " + name;
+      const extra = getExtra(selected);
+      const name = getName(selected);
+      const [, position, sides, rotation] = bin.items[selected] ?? [
+        extra.type, extra.position, extra.size, extra.rotation,
+      ];
+      get("selected-title").textContent = (extra ? "" : selected + 1 + ". ") + name;
       const facts = {
         "From the left": position[0],
         "From the floor": position[1],
         "From the back": position[2],
         Size: sides[0] + " wide" + TIMES + sides[1] + " high" + TIMES + sides[2] + " deep",
-        Rotation: rotation,
-        Weight: weight,
       };
+      if (rotation) facts.Rotation = rotation;
+      if (extra?.type === "shelf") {
+        facts["Weight on it"] =
+          extra.weight + (extra.maxWeight === null ? "" : " of " + extra.maxWeight);
+      } else if (extra?.type !== "zone") {
+        facts.Weight = (extra ?? data.kinds[getKind(selected)]).weight;
+      }
       get("selected-data").replaceChildren(
         ...Object.entries(facts).flatMap(([term, value]) => [make("dt", term), make("dd", value)]),
       );
@@ -315,7 +355,9 @@
     if (current) parts.push("bin=" + (current + 1));
     if (viewName && viewName !== "3d") parts.push("view=" + viewName);
     if (step < bin.items.length) parts.push("step=" + step);
-    if (selected >= 0) parts.push("item=" + (selected + 1));
+    const extra = selected - bin.items.length;
+    if (extra >= 0) parts.push("extra=" + (extra + 1));
+    else if (selected >= 0) parts.push("item=" + (selected + 1));
     const address = parts.length ? "#" + parts.join("&") : "";
     if (address === location.hash) return;
     try {
@@ -334,7 +376,8 @@
     };
     showBin((read("bin", 1, data.bins.length) || 1) - 1);
     step = read("step", 0, bin.items.length) ?? step;
-    select((read("item", 1, bin.items.length) || 0) - 1);
+    const extra = read("extra", 1, bin.extras.length);
+    select(extra ? bin.items.length + extra - 1 : (read("item", 1, bin.items.length) || 0) - 1);
     const wanted = parts.get("view");
     goTo(Object.hasOwn(VIEWS, wanted) ? wanted : "3d", false);
     changed();
@@ -507,6 +550,7 @@
   let solid = null;
   let clear = null;
   let frame = null;
+  let zones = null;
   let needsBoxes = true;
   let isWaiting = false;
 
@@ -529,7 +573,7 @@
   function startDrawing() {
     boxProgram = makeProgram(VERTEX, FRAGMENT, ["place", "side", "color", "face", "mark"]);
     lineProgram = makeProgram(VERTEX_LINE, FRAGMENT_LINE, ["place"]);
-    [solid, clear, frame] = [0, 0, 0].map(() => ({ buffer: gl.createBuffer(), size: 0 }));
+    [solid, clear, frame, zones] = [0, 0, 0, 0].map(() => ({ buffer: gl.createBuffer(), size: 0 }));
     needsBoxes = true;
   }
 
@@ -562,15 +606,50 @@
 
   /** Return the boxes to draw, and how each one looks. */
   function listBoxes() {
-    const last = step < boxes.length && selected < 0 ? step - 1 : -1;
+    const last = step < bin.items.length && selected < 0 ? step - 1 : -1;
     return boxes.flatMap((box, n) => {
-      if (!isShown(n)) return [];
+      const kind = getKind(n);
+      if (!isShown(n) || kind === "zone") return [];
       const stands = n === selected || n === last;
       const isClear = !stands && (seeThrough || selected >= 0);
       const alpha = !isClear ? 1 : selected >= 0 ? 0.07 : 0.16;
       const mark = stands || n === hovered ? 1 : 0;
-      return [{ box, color: getColor(bin.items[n][0]), alpha, mark }];
+      // A shelf is always clear, to see what is under it.
+      if (kind === "shelf") {
+        const least = Math.min(alpha, stands ? 0.6 : 0.4);
+        return [{ box, color: readColor("--shelf"), alpha: least, mark }];
+      }
+      return [{ box, color: kind === "fixed" ? FIXED_COLOR : getColor(kind), alpha, mark }];
     });
+  }
+
+  /** Return the lines of a zone: the edges, and both diagonals of each side. */
+  function listLines(box) {
+    const lines = [];
+    for (let axis = 0; axis < 3; axis++) {
+      const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+      const at = (end, i, j) => {
+        const place = [];
+        place[axis] = box[axis + 3 * end];
+        place[u] = box[u + 3 * i];
+        place[v] = box[v + 3 * j];
+        return place;
+      };
+      for (const [i, j] of [[0, 0], [0, 1], [1, 0], [1, 1]]) lines.push([at(0, i, j), at(1, i, j)]);
+      for (const end of [0, 1]) {
+        lines.push([at(end, 0, 0), at(end, 1, 1)], [at(end, 0, 1), at(end, 1, 0)]);
+      }
+    }
+    return lines;
+  }
+
+  /** Return the zones to draw. The ones that stand out go last. */
+  function listZones() {
+    const isStrong = (n) => n === selected || n === hovered;
+    const shown = [...boxes.keys()].filter((n) => getKind(n) === "zone" && isShown(n));
+    return shown
+      .sort((a, b) => isStrong(a) - isStrong(b))
+      .map((n) => ({ lines: listLines(boxes[n]), isStrong: isStrong(n) }));
   }
 
   function sendBoxes() {
@@ -599,6 +678,10 @@
       }
     }
     send(frame, lines, 3);
+    const crossed = listZones();
+    send(zones, crossed.flatMap((zone) => zone.lines.flat(2)), 3);
+    const weak = crossed.filter((zone) => !zone.isStrong);
+    zones.weak = weak.flatMap((zone) => zone.lines.flat()).length;
     needsBoxes = false;
   }
 
@@ -657,7 +740,6 @@
       useNumbers([3]);
       paintLines(gl.TRIANGLES, 0, 6, readColor("--floor"), 1);
       paintLines(gl.LINES, 6, 24, readColor("--frame"), 1);
-
       gl.useProgram(boxProgram);
       gl.uniformMatrix4fv(gl.getUniformLocation(boxProgram, "matrix"), false, matrix);
       gl.uniform3f(gl.getUniformLocation(boxProgram, "edge"), ...readColor("--edge"));
@@ -668,6 +750,14 @@
         gl.bindBuffer(gl.ARRAY_BUFFER, group.buffer);
         useNumbers([3, 3, 4, 4, 1]);
         gl.drawArrays(gl.TRIANGLES, 0, group.size);
+      }
+      if (zones.size) {
+        gl.depthMask(true);
+        gl.useProgram(lineProgram);
+        gl.bindBuffer(gl.ARRAY_BUFFER, zones.buffer);
+        useNumbers([3]);
+        paintLines(gl.LINES, 0, zones.weak, readColor("--zone"), selected < 0 ? 0.8 : 0.3);
+        paintLines(gl.LINES, zones.weak, zones.size - zones.weak, readColor("--mark"), 1);
       }
       placeLabels(matrix);
     }
@@ -771,7 +861,7 @@
       }
     };
 
-    const paintLine = (from, to, color) => {
+    const paintLine = (from, to, color, cover = 1) => {
       if (!from || !to) return;
       const steps = Math.ceil(Math.max(Math.abs(to[0] - from[0]), Math.abs(to[1] - from[1])));
       for (let n = 0; n <= Math.min(steps, 4 * (width + height)); n++) {
@@ -779,7 +869,8 @@
         const [column, row] = [Math.floor(x), Math.floor(y)];
         if (!(column >= 0 && column < width && row >= 0 && row < height)) continue;
         const at = row * width + column;
-        if (near > nearness[at]) for (let k = 0; k < 3; k++) points[at * 4 + k] = color[k];
+        if (near <= nearness[at]) continue;
+        for (let k = 0; k < 3; k++) points[at * 4 + k] += (color[k] - points[at * 4 + k]) * cover;
       }
     };
 
@@ -828,6 +919,11 @@
       }
     }
     list.filter(({ alpha }) => alpha < 1).forEach(paintBox);
+    for (const { lines, isStrong } of listZones()) {
+      const color = isStrong ? accent : toByte(readColor("--zone"));
+      const cover = isStrong ? 1 : selected < 0 ? 0.8 : 0.3;
+      for (const ends of lines) paintLine(...ends.map((end) => project(...end)), color, cover);
+    }
     pen.putImageData(picture, 0, 0);
   }
 
@@ -890,6 +986,7 @@
     );
     let found = -1;
     let nearest = Infinity;
+    let isFoundZone = true; // a solid box always wins over a zone, also from behind
     boxes.forEach((box, n) => {
       if (!isShown(n)) return;
       let [enter, leave] = [0, Infinity];
@@ -903,9 +1000,13 @@
         enter = Math.max(enter, Math.min(a, b));
         leave = Math.min(leave, Math.max(a, b));
       }
-      if (enter < leave && enter < nearest) {
+      if (enter >= leave) return;
+      const isZone = getKind(n) === "zone";
+      const isBetter = isZone === isFoundZone ? enter < nearest : isFoundZone;
+      if (isBetter) {
         nearest = enter;
         found = n;
+        isFoundZone = isZone;
       }
     });
     return found;
@@ -917,7 +1018,7 @@
     const tip = get("tip");
     tip.hidden = number < 0;
     if (number >= 0) {
-      tip.textContent = data.kinds[bin.items[number][0]].name;
+      tip.textContent = getName(number);
       const area = stage.getBoundingClientRect();
       const left = Math.min(event.clientX - area.left + 14, area.width - tip.offsetWidth - 4);
       const top = Math.min(event.clientY - area.top + 14, area.height - tip.offsetHeight - 4);

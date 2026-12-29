@@ -6,11 +6,12 @@ can do without them, no plan can do with them.
 
 from collections.abc import Iterable, Sequence
 from fractions import Fraction
-from math import gcd, prod
+from math import gcd
 from operator import attrgetter
 from typing import NamedTuple
 
-from .problem import Box, Container, Problem, Size, holds
+from .._spaces import Space
+from .problem import Box, Container, Problem, Size, accepts, holds
 
 LARGEST_SUM = 200_000  # above it, adding up sides one by one is too slow
 MOST_COMPARISONS = 20_000  # of two boxes in one container, to find rivals
@@ -62,12 +63,40 @@ def get_largest_sum(sums: int, limit: int) -> int:
     return (sums & ((1 << (limit + 1)) - 1)).bit_length() - 1
 
 
+def get_furthest_end(sums: int, starts: Iterable[int], limit: int) -> int:
+    """Return where a box can end, at most, in a row that begins at any of the starts.
+
+    It is 0 when no box fits.
+    """
+    furthest = 0
+    for start in starts:
+        if start < limit and (length := get_largest_sum(sums, limit - start)):
+            furthest = max(furthest, start + length)
+    return furthest
+
+
+def get_free_volume(room: Size, taken: Iterable[Space], floor: int = 0) -> int:
+    """Return what some regions leave free in a room that begins at the corner.
+
+    The room goes from the floor up to its height.
+    """
+    free = room[0] * (room[1] - floor) * room[2]
+    for x1, y1, z1, x2, y2, z2 in taken:
+        width = min(x2, room[0]) - x1
+        height = min(y2, room[1]) - max(y1, floor)
+        depth = min(z2, room[2]) - z1
+        if width > 0 and height > 0 and depth > 0:
+            free -= width * height * depth
+    return free
+
+
 def get_rooms(problem: Problem) -> list[Size]:
     """Return the size that each container can really use.
 
-    Any plan can be pushed to the corner until every box touches another one, or the
-    wall, on its three low sides. Then each box ends at a sum of sides of different
-    boxes, so what is over the largest sum that fits stays empty.
+    Any plan can be pushed to the corner until every box touches another one, a taken
+    region or the wall, on its three low sides. Then each box ends at a sum of sides of
+    different boxes, counted from the wall or from the end of a taken region. So over
+    the largest of those that fits there are no boxes.
     """
     axes = []
     for axis in range(3):
@@ -76,27 +105,68 @@ def get_rooms(problem: Problem) -> list[Size]:
         if longest > LARGEST_SUM:
             axes.append(lengths)
             continue
-        sums = add_up(
-            (
-                sides
-                for box in problem.boxes
-                for sides in [{size[axis] for size in box.sizes}] * box.count
-            ),
-            longest,
+        sums = _add_up_sides(problem, axis, longest)
+        starts = [
+            {0, *(region[axis + 3] for region in container.taken)}
+            for container in problem.containers
+        ]
+        axes.append(
+            [
+                get_furthest_end(sums, ends, length)
+                for ends, length in zip(starts, lengths, strict=True)
+            ]
         )
-        axes.append([get_largest_sum(sums, length) for length in lengths])
     return list(zip(*axes, strict=True))
+
+
+def _add_up_sides(problem: Problem, axis: int, limit: int) -> int:
+    return add_up(
+        (
+            sides
+            for box in problem.boxes
+            for sides in [{size[axis] for size in box.sizes}] * box.count
+        ),
+        limit,
+    )
+
+
+def _get_level_volumes(problem: Problem, room: Size, container: Container) -> list[int]:
+    """Return the volume that each level can hold, at most, whatever it weighs."""
+    width, height, depth = room
+    if len(container.levels) == 1:
+        return [get_free_volume(room, container.taken)]
+
+    volumes = []
+    for level in container.levels:
+        top = min(level.ceiling, height)
+        if top <= level.floor:
+            volumes.append(0)
+            continue
+        if top - level.floor <= LARGEST_SUM:
+            ends = {level.floor, *(region[4] for region in container.taken)}
+            starts = {end - level.floor for end in ends if level.floor <= end < top}
+            sums = _add_up_sides(problem, 1, top - level.floor)
+            top = level.floor + get_furthest_end(sums, starts, top - level.floor)
+        volumes.append(
+            get_free_volume((width, top, depth), container.taken, level.floor)
+        )
+    return volumes
 
 
 def get_capacities(problem: Problem, rooms: Sequence[Size]) -> list[int]:
     """Return the volume that each container can hold, at most."""
     pieces = _sort([_Pieces(b.volume, b.weight, b.count) for b in problem.boxes])
-    capacities = [
-        prod(room)
-        if container.max_weight is None
-        else min(prod(room), _fill(pieces, container.max_weight))
-        for room, container in zip(rooms, problem.containers, strict=True)
-    ]
+    capacities = []
+    for room, container in zip(rooms, problem.containers, strict=True):
+        capacity = 0
+        volumes = _get_level_volumes(problem, room, container)
+        for level, volume in zip(container.levels, volumes, strict=True):
+            if level.max_weight is not None:
+                volume = min(volume, _fill(pieces, level.max_weight))
+            capacity += volume
+        if container.max_weight is not None:
+            capacity = min(capacity, _fill(pieces, container.max_weight))
+        capacities.append(capacity)
 
     # What a container holds is also a sum of volumes of different boxes.
     unit = gcd(*(box.volume for box in problem.boxes)) or 1
@@ -184,9 +254,13 @@ def _separate(problem: Problem, rooms: Sequence[Size]) -> int:
 
     Rivals are boxes that cannot share any container, so each one needs its own. Two
     boxes in a container are one after the other on some axis. So they cannot share it
-    when their shortest sides are too long together on every axis.
+    when their shortest sides are too long together on every axis, when their groups go
+    apart, or when no container accepts both.
     """
-    shapes = [(rooms[n], c.max_weight) for n, c in enumerate(problem.containers)]
+    shapes = [
+        (rooms[n], container.max_weight, container)
+        for n, container in enumerate(problem.containers)
+    ]
     boxes = [
         (box, _get_shortest_sides(box))
         for box in sorted(problem.boxes, key=attrgetter("volume"), reverse=True)
@@ -195,13 +269,17 @@ def _separate(problem: Problem, rooms: Sequence[Size]) -> int:
 
     def can_share(one: tuple[Box, Size], other: tuple[Box, Size]) -> bool:
         nonlocal comparisons
+        if problem.are_apart(one[0], other[0]):
+            return False
         weight = one[0].weight + other[0].weight
         a, b, c = one[1]
         d, e, f = other[1]
-        for (width, height, depth), max_weight in shapes:
+        for (width, height, depth), max_weight, container in shapes:
             comparisons += 1
             if comparisons > MOST_COMPARISONS:
                 return True  # not known, and fewer rivals is always safe
+            if not accepts(container, one[0]) or not accepts(container, other[0]):
+                continue
             if max_weight is None or weight <= max_weight:
                 if a + d <= width or b + e <= height or c + f <= depth:
                     return True

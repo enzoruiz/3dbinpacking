@@ -1,3 +1,4 @@
+from itertools import combinations, product
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -27,7 +28,7 @@ def plot_bin(packed: "PackedBin") -> "Figure":
     axes.computed_zorder = False  # so the names stay in front of the boxes
 
     boxes = []
-    for placement in packed.placements:
+    for placement in (*packed.placements, *bin.fixed):
         x, z, y = map(float, placement.position)
         dx, dz, dy = map(float, placement.size)
         boxes.append((x, y, z, dx, dy, dz))
@@ -47,12 +48,29 @@ def plot_bin(packed: "PackedBin") -> "Figure":
         # In a single call, so that matplotlib sorts what is in front.
         axes.bar3d(
             *zip(*boxes, strict=True),
-            color=[colors[n % len(colors)] for n in range(len(boxes))],
+            color=[
+                colors[n % len(colors)] if n < len(packed.placements) else "dimgray"
+                for n in range(len(boxes))
+            ],
             alpha=0.6,
             edgecolor="black",
             linewidth=0.5,
             zorder=1,
         )
+
+    for shelf in bin.shelves:
+        place = 0, 0, float(shelf.height), width, depth, float(shelf.thickness)
+        axes.bar3d(*place, color="peru", alpha=0.25, edgecolor="peru", zorder=1)
+    for zone in bin.blocked:
+        x, z, y = map(float, zone.position)
+        dx, dz, dy = map(float, zone.size)
+        corners = list(product((x, x + dx), (y, y + dy), (z, z + dz)))
+        # The edges, and the diagonals of each side.
+        for one, other in combinations(corners, 2):
+            changes = sum(a != b for a, b in zip(one, other, strict=True))
+            if changes < 3:
+                ends = zip(one, other, strict=True)
+                axes.plot(*ends, color="firebrick", linewidth=0.7, linestyle="--")
 
     axes.set(xlim=(0, width), ylim=(0, depth), zlim=(0, height))
     axes.set(xlabel="width", ylabel="depth", zlabel="height")

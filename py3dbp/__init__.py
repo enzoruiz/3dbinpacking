@@ -5,10 +5,12 @@ from .models import UPRIGHT_ROTATIONS as UPRIGHT_ROTATIONS
 from .models import Bin as Bin
 from .models import Goal as Goal
 from .models import Item as Item
+from .models import Placement as Placement
 from .models import Rotation as Rotation
+from .models import Shelf as Shelf
+from .models import Space as Space
 from .packing import PackingError as PackingError
 from .packing import pack as pack
+from .reasons import Reason as Reason
 from .result import PackedBin as PackedBin
 from .result import PackingResult as PackingResult
-from .result import Placement as Placement
-from .result import Space as Space

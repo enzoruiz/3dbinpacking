@@ -338,7 +338,9 @@ def test_what_a_loading_allows_is_what_the_rules_say():
             block = Block(number, x, max(below, default=0), z, *size)
             if block.y + 1 > 9:
                 continue
-            allowed = follows_rules(problem, [*placed, Placed(*block[:7])])
+            allowed = follows_rules(
+                problem, [*placed, Placed(*block[:7])], problem.containers[0]
+            )
             assert loading.allows(block) == allowed
             answers[allowed] += 1
             if allowed:

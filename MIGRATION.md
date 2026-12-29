@@ -64,7 +64,8 @@ for item in result.unplaced:
   ```
 
 - **`result.bins` has only the used bins**, in the order that you gave them. In 1.x, `packer.bins` also had the empty ones.
-- **`put_item()`, `remove_item()` and `clear()` are gone.** There is no replacement yet. If you need to place items by hand, stay on 1.x.
+- **`put_item()` is now `fixed`, since 2.1.** Say where the item is when you create the bin: `Bin("box", 9, 9, 9, fixed=[Placement(item, (0, 0, 0))])`. `pack()` puts the others around it.
+- **`remove_item()` and `clear()` are gone.** Create the bin again without the item.
 - **You cannot choose what goes first.** `bigger_first`, `bin_order` and `item_order` are gone. To prefer some bins, give them a lower `cost`.
 - **Nothing is rounded.** `number_of_decimals` is gone, and all the numbers are used as you write them. In Python, `0.1 + 0.2` is `0.30000000000000004`, so an item of that width does not fit in a bin of width `0.3`. If you calculate your sizes with floats, round them first or use `Decimal`.
 - **The same object can be used many times.** `[item] * 3` is three items. In 1.x, the same object added three times was placed only once.
@@ -134,7 +135,8 @@ In 2.0, `bin` is what you give, and `packed` is one of `result.bins`: a used bin
 | `bin.plot()` | `packed.plot()`, or `result.to_html()` to see all the bins in the browser. |
 | `bin.to_dict()` | `packed.to_dict()`, with other keys: see below. |
 | `bin.string()` | Gone. Print the values that you need. |
-| `bin.put_item()`, `bin.remove_item()`, `bin.clear()` | Gone, without a replacement yet. |
+| `bin.put_item()` | `Bin(..., fixed=[Placement(item, position)])`, since 2.1. |
+| `bin.remove_item()`, `bin.clear()` | Gone. Create another bin. |
 | `bin.format_numbers()`, `bin.number_of_decimals` | Gone. Nothing is rounded. |
 
 ### RotationType

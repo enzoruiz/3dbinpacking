@@ -1,7 +1,7 @@
 # py3dbp: 3D bin packing for Python
 
 [![CI](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml/badge.svg)](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/py3dbp)](https://pypi.org/project/py3dbp/)
+[![PyPI](https://img.shields.io/badge/pypi-v2.1.0-blue)](https://pypi.org/project/py3dbp/)
 [![Python versions](https://img.shields.io/pypi/pyversions/py3dbp)](https://pypi.org/project/py3dbp/)
 
 You have some items and some boxes. py3dbp tells you which boxes to use and where to put each item, and shows it to you in 3D.
@@ -9,7 +9,8 @@ You have some items and some boxes. py3dbp tells you which boxes to use and wher
 ![A box that is filled step by step, and then turns](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/step-by-step.gif)
 
 - **Fewer or cheaper boxes.** It looks for the packing that costs you less.
-- **Real rules.** Weight limits, fragile items, items that stay upright, and nothing in the air.
+- **Real rules.** Weight limits, fragile items, items that stay upright, nothing in the air, and items that go together or apart.
+- **Real bins.** Shelves, room to walk, and what is already inside.
 - **Results you can trust.** Each one is checked before you get it, and you know if it is proved to be the best.
 - **Easy to see.** One web page shows where everything goes, also to people who do not use Python.
 
@@ -131,6 +132,85 @@ Item("Glasses", 20, 10, 20, max_weight_on_top=2)  # it holds up to 2, with all t
 
 Use them together with `min_support`: an item that floats puts no weight on the others.
 
+### Pack around what is already in the bin
+
+Say what is inside and where. It can be a load from before, a fridge that has to stay by the door, or a column. `pack()` does not move it, and puts the rest around it.
+
+```python
+from py3dbp import Placement
+
+fridge = Item("Fridge", 60, 180, 60, 70)
+truck = Bin("Truck", 240, 240, 600, 3000, fixed=[Placement(fridge, (0, 0, 0))])
+
+result = pack([shoes] * 5, [truck])
+print(len(result.bins[0].placements), "new,", len(result.bins[0].bin.fixed), "fixed")
+```
+
+```text
+5 new, 1 fixed
+```
+
+The position is the lowest corner of the item: width, height and depth. The other items can go on top of it, and its weight counts. If two fixed items overlap, or one is out of the bin, you get a `ValueError` that says which one.
+
+A bin is used only if something new goes in it. To fill a half loaded truck first, give it `cost=0`.
+
+### Add shelves, or keep a part empty
+
+```python
+from py3dbp import Shelf, Space
+
+shelf = Shelf(height=120, thickness=3, max_weight=500)
+aisle = Space((90, 0, 0), (60, 240, 600))  # room to walk
+container = Bin("Container", 240, 240, 600, shelves=[shelf], blocked=[aisle])
+
+result = pack([shoes] * 100, [container])
+print(result.is_complete)
+```
+
+```text
+True
+```
+
+The page shows what was already in the bin in gray, the shelves, and in red what stays empty:
+
+![A van with a fridge inside, a shelf and room to walk](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/van.png)
+
+- A `Shelf` covers the whole width and depth. Its `height` is from the floor to its lower side. The walls hold it, so fragile items can go under it. `max_weight` limits what is on it.
+- A blocked `Space` has a position and a size, and nothing goes in it. It does not hold anything either. For something solid that can hold items, such as a wheel arch, use `fixed`.
+
+### Keep items together or apart
+
+Give the items a `group`, and tell `pack()` the rules.
+
+```python
+milk = Item("Milk", 10, 25, 10, group="food")
+soap = Item("Soap", 10, 20, 10, group="cleaning")
+leg = Item("Table leg", 5, 28, 5, group="table")
+
+result = pack(
+    [milk, soap] + [leg] * 4,
+    [small] * 3,
+    apart=[("food", "cleaning")],  # never in the same box
+    together=["table"],  # all in the same box
+)
+print(result.bins_used)
+```
+
+```text
+2
+```
+
+- For fragile things that need a box each, put the group apart from itself: `apart=[("glass", "glass")]`.
+- If the items of a `together` group do not fit in one box, all of them are left out. A part of a table is of no use.
+
+### Choose the boxes of an item
+
+Frozen food needs the cold truck. Give the names of the boxes where the item can go:
+
+```python
+Item("Ice cream", 10, 10, 10, only_in=["Cold truck"])
+```
+
 ### Choose how an item can turn
 
 By default, it can turn in every direction.
@@ -175,6 +255,23 @@ print(f"{len(result.bins[0].placements)} mugs in, {len(result.unplaced)} out")
 
 If you give it several boxes, it uses only the one where the most volume fits.
 
+### Know why an item has no place
+
+```python
+sofa = Item("Sofa", 200, 80, 90)
+result = pack([sofa] + [mug] * 13, [small])
+
+for item, reason in result.unplaced_reasons.items():
+    print(f"{item.name}: {reason.value}")
+```
+
+```text
+Sofa: it does not fit in any bin, even alone
+Mug: no room was found for it
+```
+
+The last one says only that no room was found. With `result.is_optimal`, you know that no other packing places more.
+
 ### Look for a better result
 
 `pack()` usually answers in less than half a second. With `time_limit`, it uses up to that many seconds to find something better, or to prove that there is nothing better.
@@ -204,8 +301,9 @@ text = json.dumps(result.to_dict())
 
 | | |
 | --- | --- |
-| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume` and `total_weight` |
+| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume` and `total_weight`. The last three count what was already in it |
 | `result.unplaced` | The items without a place |
+| `result.unplaced_reasons` | Why each of them has no place |
 | `result.is_complete` | `True` if every item has a place |
 | `result.bins_used`, `result.cost`, `result.placed_volume` | The totals |
 | `result.is_optimal` | `True` if it is proved that nothing is better |
@@ -229,7 +327,7 @@ See [the benchmarks](https://github.com/enzoruiz/3dbinpacking/blob/master/benchm
 
 ## What it does not do
 
-- It does not keep an item in a place that you choose, and it has no shelves yet.
+- It does not choose the height of the shelves: you give it.
 - It does not plan the loading: the order of the steps does not consider the door of a truck, or what goes out first.
 - With `time_limit`, the result depends on how fast your computer is, and a very short one can give a worse result than no limit. The first answer always finishes, even if it needs more time.
 

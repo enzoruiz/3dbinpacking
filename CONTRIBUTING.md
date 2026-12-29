@@ -41,8 +41,10 @@ and run `pre-commit install`. Commit with the virtual environment active.
 
 ## Release (maintainers)
 
-1. Set `version` in `pyproject.toml` and replace "not released yet" with the date in
-   `CHANGELOG.md`.
+1. Set `version` in `pyproject.toml` and in the PyPI badge of `README.md`, and put the
+   date in `CHANGELOG.md`. The badge has the version in its address, because the
+   automatic one shows the old version for hours. Read `README.md` again: it has to
+   say what the new version does.
 2. Merge to `master`.
 3. Push a tag with the same version, such as `v1.2.0`.
 

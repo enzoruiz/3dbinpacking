@@ -6,61 +6,34 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Any
 
-from ._numbers import add, from_fraction, multiply
+from ._numbers import add, from_fraction
 from ._spaces import Space as Region
 from ._spaces import cut
-from .models import Bin, Goal, Item, Rotation, Size
+from .models import Bin, Goal, Item, Placement, Size, Space, describe_item
+from .reasons import Reason, find_reasons
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
-Position = tuple[Decimal, Decimal, Decimal]
-
-
-@dataclass(frozen=True)
-class Placement:
-    """One item in a bin. The position is its lowest corner; the height goes up."""
-
-    item: Item
-    position: Position
-    rotation: Rotation
-
-    @property
-    def size(self) -> Size:
-        """The room it takes along each axis, after the rotation."""
-        return self.rotation.apply(self.item.size)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "item": _describe_item(self.item),
-            "position": _to_floats(self.position),
-            "rotation": self.rotation.name,
-            "size": _to_floats(self.size),
-        }
-
-
-@dataclass(frozen=True)
-class Space:
-    """An empty part of a bin."""
-
-    position: Position
-    size: Size
-
-    @property
-    def volume(self) -> Decimal:
-        return multiply(*self.size)
-
 
 @dataclass(frozen=True)
 class PackedBin:
-    """A used bin and the items that are in it."""
+    """A used bin and the items that pack() put in it.
+
+    The ones that were already there are in bin.fixed. They count for the volume, the
+    weight and the empty spaces.
+    """
 
     bin: Bin
     placements: tuple[Placement, ...]
 
     @property
+    def _everything(self) -> tuple[Placement, ...]:
+        return *self.bin.fixed, *self.placements
+
+    @property
     def used_volume(self) -> Decimal:
-        return add(*(placement.item.volume for placement in self.placements))
+        return add(*(placement.item.volume for placement in self._everything))
 
     @property
     def volume_usage(self) -> float:
@@ -69,7 +42,7 @@ class PackedBin:
 
     @property
     def total_weight(self) -> Decimal:
-        return add(*(placement.item.weight for placement in self.placements))
+        return add(*(placement.item.weight for placement in self._everything))
 
     def empty_spaces(self) -> tuple[Space, ...]:
         """Return the largest empty spaces, the biggest first.
@@ -78,9 +51,16 @@ class PackedBin:
         """
         zero = Decimal(0)
         corners: list[tuple[Decimal, ...]] = [(zero, zero, zero, *self.bin.size)]
-        for placement in self.placements:
+        for placement in self._everything:
             opposite = map(add, placement.position, placement.size)
             corners.append((*placement.position, *opposite))
+        for zone in self.bin.blocked:
+            corners.append((*zone.position, *map(add, zone.position, zone.size)))
+        for shelf in self.bin.shelves:
+            top = add(shelf.height, shelf.thickness)
+            corners.append(
+                (zero, shelf.height, zero, self.bin.width, top, self.bin.depth)
+            )
 
         # Whole numbers are exact, and much faster than fractions.
         ratios = [[side.as_integer_ratio() for side in corner] for corner in corners]
@@ -133,6 +113,9 @@ class PackedBin:
             "used_volume": float(self.used_volume),
             "volume_usage": self.volume_usage,
             "total_weight": float(self.total_weight),
+            "fixed": [placement.to_dict() for placement in self.bin.fixed],
+            "shelves": [shelf.to_dict() for shelf in self.bin.shelves],
+            "blocked": [zone.to_dict() for zone in self.bin.blocked],
             "placements": [placement.to_dict() for placement in self.placements],
         }
 
@@ -153,6 +136,8 @@ class PackingResult:
     min_support: Decimal
     cost_bound: Decimal
     volume_bound: Decimal
+    apart: tuple[tuple[str, str], ...] = ()
+    together: tuple[str, ...] = ()
 
     @property
     def bins_used(self) -> int:
@@ -164,7 +149,9 @@ class PackingResult:
 
     @property
     def placed_volume(self) -> Decimal:
-        return add(*(packed.used_volume for packed in self.bins))
+        """The volume of the items that have a place, without the fixed ones."""
+        placed = (p.item.volume for packed in self.bins for p in packed.placements)
+        return add(*placed)
 
     @property
     def is_complete(self) -> bool:
@@ -175,6 +162,11 @@ class PackingResult:
     def is_optimal(self) -> bool:
         """Tell if it is proved that no packing is better, in volume and in cost."""
         return self.placed_volume == self.volume_bound and self.cost == self.cost_bound
+
+    @property
+    def unplaced_reasons(self) -> dict[Item, Reason]:
+        """Tell why each item of unplaced has no place. Equal items are one."""
+        return find_reasons(self)
 
     def check(self) -> list[str]:
         """Check everything again, apart from the search. No problems, empty list."""
@@ -198,9 +190,12 @@ class PackingResult:
 
     def to_dict(self) -> dict[str, Any]:
         """Describe the result with values that json accepts."""
+        reasons = self.unplaced_reasons
         return {
             "goal": self.goal.value,
             "min_support": float(self.min_support),
+            "apart": [list(pair) for pair in self.apart],
+            "together": list(self.together),
             "is_complete": self.is_complete,
             "is_optimal": self.is_optimal,
             "bins_used": self.bins_used,
@@ -209,23 +204,8 @@ class PackingResult:
             "placed_volume": float(self.placed_volume),
             "volume_bound": float(self.volume_bound),
             "bins": [packed.to_dict() for packed in self.bins],
-            "unplaced": [_describe_item(item) for item in self.unplaced],
+            "unplaced": [
+                {**describe_item(item), "reason": reasons[item].name}
+                for item in self.unplaced
+            ],
         }
-
-
-def _to_floats(values: tuple[Decimal, ...]) -> list[float]:
-    return [float(value) for value in values]
-
-
-def _describe_item(item: Item) -> dict[str, Any]:
-    limit = item.max_weight_on_top
-    return {
-        "name": item.name,
-        "width": float(item.width),
-        "height": float(item.height),
-        "depth": float(item.depth),
-        "weight": float(item.weight),
-        "rotations": [rotation.name for rotation in item.rotations],
-        "stackable": item.stackable,
-        "max_weight_on_top": None if limit is None else float(limit),
-    }

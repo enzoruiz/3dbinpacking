@@ -14,7 +14,9 @@ from html import escape
 from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
-from .models import Item
+from ._numbers import add
+from .models import Item, Placement, Shelf, Space, find_on_shelf
+from .reasons import Reason
 
 if TYPE_CHECKING:
     from .result import PackedBin, PackingResult
@@ -29,7 +31,8 @@ def make_result_page(result: "PackingResult") -> str:
         "costBound": _write(result.cost_bound),
         "isOptimal": result.is_optimal,
     }
-    unplaced = Counter(map(_get_kind, result.unplaced))
+    reasons = result.unplaced_reasons
+    unplaced = Counter((_get_kind(item), reasons[item]) for item in result.unplaced)
     return _make_page("Packing result", result.bins, summary, unplaced)
 
 
@@ -41,7 +44,7 @@ def _make_page(
     title: str,
     bins: Sequence["PackedBin"],
     summary: dict[str, Any] | None,
-    unplaced: Counter[Kind],
+    unplaced: Counter[tuple[Kind, Reason]],
 ) -> str:
     kinds: dict[Kind, int] = {}
     for packed in bins:
@@ -54,7 +57,8 @@ def _make_page(
         "kinds": [_describe_kind(kind) for kind in kinds],
         "bins": [_describe_bin(packed, kinds) for packed in bins],
         "unplaced": [
-            {**_describe_kind(kind), "count": count} for kind, count in unplaced.items()
+            {**_describe_kind(kind), "count": count, "reason": reason.value}
+            for (kind, reason), count in unplaced.items()
         ],
     }
 
@@ -103,6 +107,46 @@ def _describe_bin(packed: "PackedBin", kinds: dict[Kind, int]) -> dict[str, Any]
             ]
             for placement in placements
         ],
+        "extras": [
+            *map(_describe_fixed, bin.fixed),
+            *(_describe_shelf(packed, shelf) for shelf in bin.shelves),
+            *map(_describe_zone, bin.blocked),
+        ],
+    }
+
+
+def _describe_fixed(placement: Placement) -> dict[str, Any]:
+    return {
+        "type": "fixed",
+        "name": placement.item.name,
+        "position": _write_all(placement.position),
+        "size": _write_all(placement.size),
+        "weight": _write(placement.item.weight),
+        "rotation": placement.rotation.name,
+    }
+
+
+def _describe_shelf(packed: "PackedBin", shelf: Shelf) -> dict[str, Any]:
+    bin = packed.bin
+    everything = (*bin.fixed, *packed.placements)
+    on_it = (p.item.weight for p in find_on_shelf(bin, shelf, everything))
+    zero, limit = Decimal(0), shelf.max_weight
+    return {
+        "type": "shelf",
+        "name": f"Shelf at {_write(shelf.height)}",
+        "position": _write_all((zero, shelf.height, zero)),
+        "size": _write_all((bin.width, shelf.thickness, bin.depth)),
+        "weight": _write(add(*on_it)),
+        "maxWeight": None if limit is None else _write(limit),
+    }
+
+
+def _describe_zone(zone: Space) -> dict[str, Any]:
+    return {
+        "type": "zone",
+        "name": "Keep empty",
+        "position": _write_all(zone.position),
+        "size": _write_all(zone.size),
     }
 
 

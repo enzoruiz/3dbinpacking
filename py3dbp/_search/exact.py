@@ -15,10 +15,11 @@ from fractions import Fraction
 from heapq import heappop, heappush
 from itertools import islice
 
+from .._spaces import Space
 from .bounds import Bounds, get_capacities, get_lowest_cost, get_rooms
 from .budget import Budget, BudgetExhausted
 from .feasibility import Spot, find_packings
-from .problem import Load, Placed, Plan, Problem, Size
+from .problem import Box, Container, Load, Placed, Plan, Problem, Size, accepts
 
 # With more boxes the number of ways to share them out is so large that the search only
 # ends when the bounds are enough, and those are already known.
@@ -73,9 +74,12 @@ class _Search:
 
         self.kept = 0  # see MOST_KEPT
 
-        # Each group of boxes is looked at once for each size of container.
-        self.packable: dict[tuple[Size, tuple[tuple[Size, ...], ...]], bool] = {}
-        self.packings: dict[tuple[Size, Content], tuple[Placed, ...] | None] = {}
+        # Each group of boxes is looked at once for all the containers that are the same
+        # inside, by the number of the first one.
+        insides = [(c.size, c.fixed, c.levels, c.taken) for c in problem.containers]
+        self.places = [insides.index(inside) for inside in insides]
+        self.packable: dict[tuple[int, tuple[tuple[Size, ...], ...]], bool] = {}
+        self.packings: dict[tuple[int, Content], tuple[Placed, ...] | None] = {}
         for load in plan:
             self._remember(load)
 
@@ -94,9 +98,9 @@ class _Search:
         """Keep a load of the given plan, to not look for it again."""
         placed = sorted(load.placed, key=lambda p: self.order.index(p.box))
         content = tuple(p.box for p in placed)
-        size, boxes = self._get_key(load.container, content)
-        self.packable[size, boxes] = True
-        self.packings[size, content] = tuple(placed)
+        place, boxes = self._get_key(load.container, content)
+        self.packable[place, boxes] = True
+        self.packings[place, content] = tuple(placed)
 
     # Volume
 
@@ -129,9 +133,20 @@ class _Search:
                 self.kept -= len(level) * len(boxes)
                 level = []
                 level_left_out = left_out
-            self._keep(len(boxes))
-            level.append(tuple(a - b for a, b in zip(everything, counts, strict=True)))
+            box_set = tuple(a - b for a, b in zip(everything, counts, strict=True))
+            if self._keeps_together(box_set):
+                self._keep(len(boxes))
+                level.append(box_set)
         yield total - level_left_out, level
+
+    def _keeps_together(self, box_set: Counts) -> bool:
+        """Tell if each group that goes together is complete, or all of it is out."""
+        parts: dict[int | None, set[str]] = {}
+        for box, count in zip(self.problem.boxes, box_set, strict=True):
+            if box.group in self.problem.together:
+                part = "all" if count == box.count else "some" if count else "none"
+                parts.setdefault(box.group, set()).add(part)
+        return all(part in ({"all"}, {"none"}) for part in parts.values())
 
     def _get_sets(
         self, kinds: Sequence[tuple[int, int]], most: int
@@ -259,54 +274,62 @@ class _Search:
         """Tell if the boxes fit in a container, without physical rules."""
         key = self._get_key(kind, content)
         if key not in self.packable:
-            size, boxes = key
-            spots = next(find_packings(boxes, size, self.budget), None)
+            place, boxes = key
+            spots = next(self._find_packings(place, boxes), None)
             self._keep(len(boxes) + 10)
             self.packable[key] = spots is not None
             if spots is not None:
-                placed = self._follow_rules(content, spots)
+                placed = self._follow_rules(place, content, spots)
                 if placed is not None:
-                    self._keep_packing(size, content, placed)
+                    self._keep_packing(place, content, placed)
         return self.packable[key]
 
     def get_packing(self, kind: int, content: Content) -> tuple[Placed, ...] | None:
         """Return the boxes in a container, following the rules, or None if unknown."""
-        size, boxes = self._get_key(kind, content)
-        if (size, content) not in self.packings:
+        place, boxes = self._get_key(kind, content)
+        if (place, content) not in self.packings:
             placed = None
-            for spots in islice(find_packings(boxes, size, self.budget), MOST_ATTEMPTS):
-                placed = self._follow_rules(content, spots)
+            for spots in islice(self._find_packings(place, boxes), MOST_ATTEMPTS):
+                placed = self._follow_rules(place, content, spots)
                 if placed is not None:
                     break
-            self._keep_packing(size, content, placed)
-        return self.packings[size, content]
+            self._keep_packing(place, content, placed)
+        return self.packings[place, content]
+
+    def _find_packings(
+        self, place: int, boxes: Sequence[tuple[Size, ...]]
+    ) -> Iterator[list[Spot]]:
+        container = self.problem.containers[place]
+        return find_packings(boxes, container.size, self.budget, container.taken)
 
     def _keep_packing(
-        self, size: Size, content: Content, placed: tuple[Placed, ...] | None
+        self, place: int, content: Content, placed: tuple[Placed, ...] | None
     ) -> None:
         self._keep(9 * len(content) + 10)  # a placed box has 8 numbers
-        self.packings[size, content] = placed
+        self.packings[place, content] = placed
 
     def _get_key(
         self, kind: int, content: Content
-    ) -> tuple[Size, tuple[tuple[Size, ...], ...]]:
+    ) -> tuple[int, tuple[tuple[Size, ...], ...]]:
         boxes = self.problem.boxes
         return (
-            self.problem.containers[kind].size,
+            self.places[kind],
             tuple(sorted(boxes[n].sizes for n in content)),
         )
 
     def _follow_rules(
-        self, content: Content, spots: Sequence[Spot]
+        self, place: int, content: Content, spots: Sequence[Spot]
     ) -> tuple[Placed, ...] | None:
         """Return a packing as placed boxes, or None if it breaks the rules."""
         # The spots are in the order of the sizes, as in the key.
         by_sizes = sorted(content, key=lambda n: self.problem.boxes[n].sizes)
         placed = [Placed(n, *spot) for n, spot in zip(by_sizes, spots, strict=True)]
-        if self.problem.has_physics:
-            self.budget.spend(len(placed) ** 2)
-            placed = _drop(placed)
-            if not follows_rules(self.problem, placed):
+        container = self.problem.containers[place]
+        has_limits = any(level.max_weight is not None for level in container.levels)
+        if self.problem.has_physics or has_limits:
+            self.budget.spend((len(container.taken) + len(placed)) ** 2)
+            placed = _drop(placed, container.taken)
+            if not follows_rules(self.problem, placed, container):
                 return None
         return tuple(placed)
 
@@ -350,6 +373,7 @@ class _Sharing:
         if sum(v for v in self.volumes if v >= smallest) < self.missing_volume:
             return None
 
+        has_groups = search.problem.has_groups
         is_next_equal = self.boxes[number + 1 : number + 2] == [kind]
         seen = set()
         for n in range(first, len(self.kinds)):
@@ -360,6 +384,8 @@ class _Sharing:
                 continue
             seen.add(state)
             if weight is not None and box.weight > weight:
+                continue
+            if has_groups and not self._can_join(box, n):
                 continue
             if not search.is_packable(self.kinds[n], (*content, kind)):
                 continue
@@ -378,6 +404,20 @@ class _Sharing:
             self.weights[n] = weight
         return None
 
+    def _can_join(self, box: Box, number: int) -> bool:
+        """Tell if the rules about groups accept a box in one of the containers."""
+        problem = self.search.problem
+        if not accepts(problem.containers[self.kinds[number]], box):
+            return False
+        if any(problem.are_apart(box, problem.boxes[n]) for n in self.contents[number]):
+            return False
+        return box.group not in problem.together or not any(
+            problem.boxes[n].group == box.group
+            for other, content in enumerate(self.contents)
+            if other != number
+            for n in content
+        )
+
     def _finish(self) -> Plan | None:
         plan = []
         for kind, content in zip(self.kinds, self.contents, strict=True):
@@ -393,44 +433,70 @@ class _Sharing:
 # The physical rules
 
 
-def _drop(placed: Sequence[Placed]) -> list[Placed]:
-    """Let the boxes fall until each one is on the floor or on another one."""
+def _drop(placed: Sequence[Placed], taken: Sequence[Space]) -> list[Placed]:
+    """Let the boxes fall until each one is on the floor or on something."""
     fallen: list[Placed] = []
     for box in sorted(placed, key=lambda p: p.y):
-        below = (p.y + p.height for p in fallen if _get_shared_base(p, box))
+        regions = (*taken, *(p.region for p in fallen))
+        below = (
+            region[4]
+            for region in regions
+            if region[4] <= box.y and _get_shared_base(region, box.region)
+        )
         fallen.append(box._replace(y=max(below, default=0)))
     return fallen
 
 
-def follows_rules(problem: Problem, placed: Sequence[Placed]) -> bool:
+def follows_rules(
+    problem: Problem, placed: Sequence[Placed], container: Container
+) -> bool:
     """Tell if the boxes in a container follow the physical rules.
 
-    They must be inside it and not overlap.
+    They must be in the empty part and not overlap. The fixed ones do not need support.
     """
-    boxes = problem.boxes
+    levels = container.levels
+    on_level = [0] * len(levels)
+    for box in placed:
+        on_level[container.find_level(box.y)] += problem.boxes[box.box].weight
+    for level, total in zip(levels, on_level, strict=True):
+        if level.max_weight is not None and total > level.max_weight:
+            return False
+    if not problem.has_physics:
+        return True
+
+    boxes = problem.all_boxes
+    first_fixed = len(placed)
+    placed = [*placed, *container.fixed]
     for low in placed:
         if not boxes[low.box].stackable:
             top = low.y + low.height
-            if any(p.y >= top and _get_shared_base(low, p) for p in placed):
+            ceiling = levels[container.find_level(low.y)].ceiling
+            if any(
+                top <= p.y < ceiling and _get_shared_base(low.region, p.region)
+                for p in placed
+            ):
                 return False
 
     # From the highest one, so that each box already has all that it holds.
+    floors = {level.floor for level in levels}
     held: defaultdict[int, Fraction] = defaultdict(Fraction)
     for n in sorted(range(len(placed)), key=lambda n: -placed[n].y):
         box = placed[n]
         max_load = boxes[box.box].max_load
         if max_load is not None and held[n] > max_load:
             return False
-        if box.y == 0:
+        if box.y in floors:
             continue
 
         areas = {
             m: area
             for m, low in enumerate(placed)
-            if low.y + low.height == box.y and (area := _get_shared_base(low, box))
+            if low.y + low.height == box.y
+            and (area := _get_shared_base(low.region, box.region))
         }
         contact = sum(areas.values())
-        if contact < problem.min_support * box.width * box.depth:
+        needed = problem.min_support * box.width * box.depth
+        if n < first_fixed and contact < needed:
             return False
         weight = boxes[box.box].weight + held[n]
         for m, area in areas.items():
@@ -438,8 +504,8 @@ def follows_rules(problem: Problem, placed: Sequence[Placed]) -> bool:
     return True
 
 
-def _get_shared_base(one: Placed, other: Placed) -> int:
-    """Return the area that two boxes share when they are seen from above."""
-    width = min(one.x + one.width, other.x + other.width) - max(one.x, other.x)
-    depth = min(one.z + one.depth, other.z + other.depth) - max(one.z, other.z)
+def _get_shared_base(one: Space, other: Space) -> int:
+    """Return the area that two regions share when they are seen from above."""
+    width = min(one[3], other[3]) - max(one[0], other[0])
+    depth = min(one[5], other[5]) - max(one[2], other[2])
     return width * depth if width > 0 and depth > 0 else 0

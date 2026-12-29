@@ -7,8 +7,8 @@ from fractions import Fraction
 from ._numbers import Number, from_fraction, not_negative, positive
 from ._search.problem import Placed, Plan, Problem, make_problem
 from ._search.solver import solve
-from .models import Bin, Goal, Item
-from .result import PackedBin, PackingResult, Placement
+from .models import Bin, Goal, Item, Placement, read_texts
+from .result import PackedBin, PackingResult
 
 
 class PackingError(Exception):
@@ -22,6 +22,8 @@ def pack(
     goal: Goal = Goal.FEWEST_BINS,
     min_support: Number = 0,
     time_limit: float | None = None,
+    apart: Iterable[tuple[str, str]] = (),
+    together: Iterable[str] = (),
 ) -> PackingResult:
     """Pack the items into the bins.
 
@@ -29,6 +31,12 @@ def pack(
 
     min_support is the part of its base, from 0 to 1, that each item needs to have on
     the floor or on other items. With 0, items can float.
+
+    apart has pairs of groups that never share a bin. The items of a group that is apart
+    from itself, as in ("glass", "glass"), go in different bins.
+
+    together has groups whose items go all in the same bin. If they do not fit, all of
+    them are left out.
 
     time_limit is how many seconds to look for a better result, or for the proof that
     there is none. It stops before if it finds the proof. Without it, the answer is
@@ -49,7 +57,11 @@ def pack(
     if time_limit is not None:
         time_limit = float(positive("pack()", "time_limit", time_limit))
 
-    problem = make_problem(items, bins, goal, Fraction(support))
+    pairs = _read_pairs(apart)
+    groups = read_texts("pack()", "together", together)
+    _check_groups(bins, pairs, groups)
+
+    problem = make_problem(items, bins, goal, Fraction(support), pairs, groups)
     plan, bounds = solve(problem, time_limit)
 
     packed, unplaced = _read_plan(problem, plan, items, bins)
@@ -62,11 +74,41 @@ def pack(
         min_support=support,
         cost_bound=from_fraction(bounds.cost * problem.cost_unit),
         volume_bound=from_fraction(bounds.volume * problem.length_unit**3),
+        apart=pairs,
+        together=groups,
     )
     if problems := result.check():
         raise PackingError("; ".join(problems))
 
     return result
+
+
+def _read_pairs(apart: Iterable[Iterable[str]]) -> tuple[tuple[str, str], ...]:
+    pairs = []
+    for pair in apart:
+        groups = read_texts("pack()", "apart", pair)
+        if len(groups) != 2:
+            raise ValueError(
+                f"pack(): each pair of apart needs two groups, got {pair!r}"
+            )
+        pairs.append((groups[0], groups[1]))
+    return tuple(pairs)
+
+
+def _check_groups(
+    bins: tuple[Bin, ...], apart: tuple[tuple[str, str], ...], together: tuple[str, ...]
+) -> None:
+    for group in together:
+        if (group, group) in apart:
+            raise ValueError(
+                f"pack(): the group {group!r} cannot be together and apart from itself"
+            )
+        fixed = sum(any(p.item.group == group for p in bin.fixed) for bin in bins)
+        if fixed > 1:
+            raise ValueError(
+                f"pack(): the group {group!r} is fixed in {fixed} bins, "
+                "so it cannot be together"
+            )
 
 
 def _read_plan(

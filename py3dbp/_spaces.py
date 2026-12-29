@@ -116,3 +116,22 @@ def cut(
                     kept.append(pieces[n])
 
     return kept
+
+
+def subtract(region: Space, block: Space) -> list[Space]:
+    """Return what is left of a region without a block, in parts that do not overlap."""
+    parts = []
+    low, high = list(region[:3]), list(region[3:])
+    for axis in range(3):
+        if block[axis] >= high[axis] or block[axis + 3] <= low[axis]:
+            return [region]
+    for axis in range(3):
+        if low[axis] < block[axis]:
+            end = [*high[:axis], block[axis], *high[axis + 1 :]]
+            parts.append((low[0], low[1], low[2], end[0], end[1], end[2]))
+            low[axis] = block[axis]
+        if high[axis] > block[axis + 3]:
+            start = [*low[:axis], block[axis + 3], *low[axis + 1 :]]
+            parts.append((start[0], start[1], start[2], high[0], high[1], high[2]))
+            high[axis] = block[axis + 3]
+    return parts

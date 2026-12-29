@@ -1,11 +1,12 @@
 """The state of one container while it is filled."""
 
 from collections.abc import Iterator
+from copy import copy
 from fractions import Fraction
 from typing import NamedTuple
 
 from .._spaces import Space, cut
-from .problem import Box, Load, Placed, Problem, Size
+from .problem import Box, Load, Placed, Problem, Size, accepts
 
 # The base of a placed box: its lowest corner (x, z), then the opposite one.
 Base = tuple[int, int, int, int]
@@ -44,30 +45,81 @@ class Loading:
     __slots__ = (
         "_boxes",
         "_physics",
+        "_problem",
+        "_refused",
         "_sites",
-        "_smallest",
         "blocks",
         "container",
         "size",
+        "smallest",
         "spaces",
         "used_volume",
+        "_has_shelf_limits",
+        "_levels",
+        "_weights_left",
         "weight_left",
     )
 
     def __init__(
-        self, problem: Problem, container: int, smallest: Size = (1, 1, 1)
+        self,
+        problem: Problem,
+        container: int,
+        smallest: Size = (1, 1, 1),
+        physics: "Physics | None" = None,
     ) -> None:
+        """physics is what is already known of the empty container, to save time."""
         kind = problem.containers[container]
         self.container = container
         self.size = kind.size
-        self.spaces: list[Space] = [(0, 0, 0, *kind.size)]
+        self.spaces: list[Space] = list(kind.spaces)
         self.used_volume = 0
         self.weight_left = kind.max_weight  # None without a limit
+        self._levels = kind.levels
+        self._weights_left = [level.max_weight for level in kind.levels]
+        self._has_shelf_limits = any(n is not None for n in self._weights_left)
         self.blocks: list[Block] = []
-        self._smallest = smallest
-        self._physics = _Physics(problem) if problem.has_physics else None
+        self.smallest = smallest
+        self._problem = problem
+        self._refused: set[int] = set()  # the groups that go apart from what is inside
+        self._physics: Physics | None = None
+        if problem.has_physics:
+            physics = physics or Physics(problem, container)
+            self._physics = physics.copy()
         self._boxes = problem.boxes
         self._sites: dict[Space, Site] = {}  # until the next block
+
+    def copy(self) -> "Loading":
+        new = copy(self)
+        new.spaces = self.spaces.copy()
+        new.blocks = self.blocks.copy()
+        new._refused = self._refused.copy()
+        new._weights_left = self._weights_left.copy()
+        new._sites = {}
+        if self._physics is not None:
+            new._physics = self._physics.copy()
+        return new
+
+    def _find_level(self, y: int) -> int:
+        n = len(self._levels) - 1
+        while self._levels[n].floor > y:
+            n -= 1
+        return n
+
+    def get_weight_left(self, y: int) -> int | None:
+        """Return the weight that can go at a height, or None without a limit."""
+        if not self._has_shelf_limits:
+            return self.weight_left
+        on_shelf = self._weights_left[self._find_level(y)]
+        if on_shelf is None or self.weight_left is None:
+            return self.weight_left if on_shelf is None else on_shelf
+        return min(on_shelf, self.weight_left)
+
+    def accepts(self, number: int) -> bool:
+        """Tell if the rules about groups accept a box now."""
+        box = self._boxes[number]
+        if box.group in self._refused:
+            return False
+        return accepts(self._problem.containers[self.container], box)
 
     def allows(self, block: Block) -> bool:
         """Tell if the physical rules accept a block, which has to be in a space."""
@@ -90,9 +142,18 @@ class Loading:
         """Add a block that is inside a space and that is allowed there."""
         box, x, y, z, width, height, depth, columns, layers, rows = block
         count = columns * layers * rows
+        weight = count * self._boxes[box].weight
         self.used_volume += count * self._boxes[box].volume
         if self.weight_left is not None:
-            self.weight_left -= count * self._boxes[box].weight
+            self.weight_left -= weight
+        if self._has_shelf_limits:
+            level = self._find_level(y)
+            on_shelf = self._weights_left[level]
+            if on_shelf is not None:
+                self._weights_left[level] = on_shelf - weight
+        group = self._boxes[box].group
+        if group is not None:
+            self._refused |= self._problem.rivals[group]
         if self._physics is not None:
             self._physics.place(block)
             self._sites.clear()
@@ -107,7 +168,7 @@ class Loading:
                 y + layers * height,
                 z + rows * depth,
             ),
-            self._smallest,
+            self.smallest,
         )
 
     def to_load(self) -> Load:
@@ -168,12 +229,13 @@ def _join(first: Block, second: Block, axis: int) -> Block | None:
     return Block(*first[:7], *counts)
 
 
-class _Physics:
+class Physics:
     """What the rules about support and stacking need to know of the placed boxes."""
 
     __slots__ = (
         "boxes",
         "has_limits",
+        "levels",
         "_most",
         "_placed",
         "_spare",
@@ -181,14 +243,16 @@ class _Physics:
         "support",
     )
 
-    def __init__(self, problem: Problem) -> None:
-        self.boxes: tuple[Box, ...] = problem.boxes
+    def __init__(self, problem: Problem, container: int) -> None:
+        self.boxes: tuple[Box, ...] = problem.all_boxes
+        self.levels = problem.containers[container].levels
         support = problem.min_support
         self.support = support.numerator, support.denominator
-        self.has_limits = any(box.max_load is not None for box in problem.boxes)
+        self.has_limits = any(box.max_load is not None for box in self.boxes)
         self._placed: list[tuple[int, int, int, int, int, int, int]] = []
         # For each placed box, the weight that it can still hold, and what it rests on.
-        # Nothing goes directly under a placed box, so what it rests on never changes.
+        # With limits, nothing goes directly under a placed box. So what it rests on
+        # never changes.
         self._spare: list[Fraction | None] = []  # None without a limit
         self._under: list[list[tuple[int, int]]] = []
         # No more weight than this can go on each one, for itself and for all that is
@@ -196,14 +260,34 @@ class _Physics:
         # that are too heavy. Less than this can also be too much, if the weight gets to
         # a box in several ways, so the others need the complete sum.
         self._most: list[tuple[int, int] | None] = []
+        for placed in problem.containers[container].fixed:
+            self.place(Block(*placed))
+
+    def copy(self) -> "Physics":
+        new = copy(self)
+        new._placed = self._placed.copy()
+        new._spare = self._spare.copy()
+        new._under = self._under.copy()  # its lists never change
+        new._most = self._most.copy()
+        return new
 
     def look_at(self, x1: int, y: int, z1: int, x2: int, z2: int) -> "Site":
-        """Look at what is under and above a part of a bin that is empty from y up."""
+        """Look at what is under and above a part of a bin that is empty from y up.
+
+        What is on other shelves does not count.
+        """
+        floor, ceiling = 0, None
+        if len(self.levels) > 1:
+            floor, ceiling, _ = next(
+                level for level in self.levels if y < level.ceiling
+            )
         tops: list[Top] = []
         fragile: list[Base] = []
         above: list[tuple[int, Base]] = []
         for n, (number, a1, b1, c1, a2, b2, c2) in enumerate(self._placed):
             if a1 >= x2 or a2 <= x1 or c1 >= z2 or c2 <= z1:
+                continue
+            if ceiling is not None and not floor <= b1 < ceiling:
                 continue
             if b2 > y:
                 above.append((b1, (a1, c1, a2, c2)))
@@ -223,7 +307,7 @@ class _Physics:
             most_weight = sum(
                 (Fraction(*limit) for limit in limits if limit), Fraction(0)
             )
-        return Site(self, y, tops, fragile, above, most_area, most_weight)
+        return Site(self, y, y == floor, tops, fragile, above, most_area, most_weight)
 
     def can_hold(self, under: list[tuple[int, int]], weight: int) -> bool:
         """Tell if some boxes, and all that is below, can hold more weight."""
@@ -244,31 +328,35 @@ class _Physics:
         if self.has_limits:
             under = self._find_under(x, y, z, x + width, z + depth)
             weight = self.boxes[number].weight
+            changed = set()
             if under and weight:
                 for n, load in self._share(under, weight).items():
                     spare = self._spare[n]
                     if spare is not None:
                         self._spare[n] = spare - load
+                        changed.add(n)
             self._spare.append(self.boxes[number].max_load)
             self._under.append(under)
-            self._most = self._find_most()
+            self._update_most(changed)
         self._placed.append((number, x, y, z, x + width, y + height, z + depth))
 
-    def _find_most(self) -> list[tuple[int, int] | None]:
-        found: list[Fraction | None] = []
-        for spare, under in zip(self._spare, self._under, strict=True):
-            most = spare
+    def _update_most(self, changed: set[int]) -> None:
+        """Find it for the last box, and again for the changed ones and those above."""
+        last = len(self._most)
+        self._most.append(None)
+        for n, under in enumerate(self._under):  # each one after those under it
+            if n != last and n not in changed:
+                if not any(below in changed for below, _ in under):
+                    continue
+            most = self._spare[n]
             area = sum(contact for _, contact in under)
-            for n, contact in under:  # placed before this one, so already found
-                below = found[n]
+            for m, contact in under:
+                below = self._most[m]
                 if below is not None:
-                    limit = below * area / contact
+                    limit = Fraction(below[0] * area, below[1] * contact)
                     most = limit if most is None else min(most, limit)
-            found.append(most)
-        return [
-            None if most is None else (most.numerator, most.denominator)
-            for most in found
-        ]
+            self._most[n] = None if most is None else most.as_integer_ratio()
+            changed.add(n)
 
     def _find_under(
         self, x1: int, y: int, z1: int, x2: int, z2: int
@@ -304,6 +392,7 @@ class Site:
     __slots__ = (
         "_above",
         "_fragile",
+        "_is_floor",
         "_most_area",
         "_most_weight",
         "_physics",
@@ -313,8 +402,9 @@ class Site:
 
     def __init__(
         self,
-        physics: _Physics,
+        physics: Physics,
         y: int,
+        is_floor: bool,
         tops: list[Top],
         fragile: list[Base],
         above: list[tuple[int, Base]],
@@ -323,6 +413,7 @@ class Site:
     ) -> None:
         self._physics = physics
         self._y = y
+        self._is_floor = is_floor  # of the container, or a shelf
         self._tops = tops
         self._fragile = fragile  # nothing can be above these
         self._above = above  # where each one starts, and its base
@@ -337,11 +428,11 @@ class Site:
     @property
     def can_support(self) -> bool:
         """Tell if there is any place for a box, whatever it is."""
-        return not self._y or not self._physics.support[0] or self._most_area > 0
+        return self._is_floor or not self._physics.support[0] or self._most_area > 0
 
     def is_possible(self, block: Block) -> bool:
         """Tell if a box could be allowed somewhere in the space. It is very fast."""
-        if self._y:
+        if not self._is_floor:
             support, unit = self._physics.support
             if self._most_area * unit < support * block.width * block.depth:
                 return False
@@ -368,7 +459,7 @@ class Site:
                     if not box.stackable or start == top:
                         return False
 
-        if not self._y:
+        if self._is_floor:
             return True
         contact = 0
         under: list[tuple[int, int]] = []

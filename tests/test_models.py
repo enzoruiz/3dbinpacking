@@ -5,7 +5,7 @@ from decimal import Decimal, localcontext
 
 import pytest
 
-from py3dbp import ALL_ROTATIONS, UPRIGHT_ROTATIONS, Bin, Item, Rotation
+from py3dbp import ALL_ROTATIONS, UPRIGHT_ROTATIONS, Bin, Item, Placement, Rotation
 
 
 @pytest.mark.parametrize("make", [Item, Bin])
@@ -122,3 +122,87 @@ def test_equal_values_are_the_same_item_or_bin():
 def test_one_rotation_does_not_need_a_list():
     item = Item("a", 1, 2, 3, rotations=Rotation.HWD)
     assert item.rotations == (Rotation.HWD,)
+
+
+# Fixed items: the ones that are already in the bin.
+
+
+def test_a_placement_accepts_any_number_and_does_not_turn_by_default():
+    item = Item("a", 1, 2, 3)
+    placement = Placement(item, [0.1, "2", 3])
+    assert placement == Placement(item, (Decimal("0.1"), 2.0, 3), Rotation.WHD)
+    assert placement.position == (Decimal("0.1"), 2, 3)
+    assert all(type(value) is Decimal for value in placement.position)
+
+
+@pytest.mark.parametrize("position", [(0, 0), (0, 0, 0, 0)])
+def test_a_position_has_three_numbers(position):
+    with pytest.raises(ValueError, match="a: position needs three numbers"):
+        Placement(Item("a", 1, 2, 3), position)
+
+
+@pytest.mark.parametrize("value", ["left", float("nan")])
+def test_a_position_has_only_normal_numbers(value):
+    with pytest.raises(ValueError, match="a: position must be"):
+        Placement(Item("a", 1, 2, 3), (0, value, 0))
+
+
+def test_a_bin_keeps_its_fixed_items_and_never_changes():
+    fixed = Placement(Item("fridge", 1, 2, 1), (0, 0, 0))
+    bin = Bin("truck", 4, 4, 4, fixed=iter([fixed]))
+
+    assert bin.fixed == (fixed,)
+    assert Bin("truck", 4, 4, 4).fixed == ()
+    assert len({bin, Bin("truck", 4, 4, 4, fixed=[fixed]), Bin("truck", 4, 4, 4)}) == 2
+    with pytest.raises(FrozenInstanceError):
+        bin.fixed = ()
+
+
+def test_fixed_needs_placements():
+    with pytest.raises(TypeError, match="truck: fixed needs Placement objects"):
+        Bin("truck", 4, 4, 4, fixed=[Item("fridge", 1, 2, 1)])
+
+
+CUBE = Item("cube", 2, 2, 2, 5)
+
+
+@pytest.mark.parametrize(
+    ("fixed", "message"),
+    [
+        ([(CUBE, (3, 0, 0))], "cube at (3, 0, 0) is out of the bin in width"),
+        ([(CUBE, (0, -1, 0))], "cube at (0, -1, 0) is out of the bin in height"),
+        (
+            [(CUBE, (0, 0, 0)), (Item("other", 1, 1, 1), (1, 1, 1))],
+            "cube at (0, 0, 0) overlaps other at (1, 1, 1)",
+        ),
+        (
+            [(Item("tall", 1, 2, 1, rotations=Rotation.WHD), (0, 0, 0), Rotation.HWD)],
+            "tall at (0, 0, 0) has a rotation that is not allowed: HWD",
+        ),
+        (
+            [(Item("vase", 1, 1, 1, stackable=False), (0, 0, 0)), (CUBE, (0, 2, 0))],
+            "cube at (0, 2, 0) is above vase at (0, 0, 0), which is not stackable",
+        ),
+        (
+            [
+                (Item("weak", 1, 1, 1, max_weight_on_top=4), (0, 0, 0)),
+                (CUBE, (0, 1, 0)),
+            ],
+            "weak at (0, 0, 0) holds more weight than its limit of 4",
+        ),
+        (
+            [(CUBE, (0, 0, 0)), (CUBE, (2, 0, 0))],
+            "the fixed items weigh more than the limit of 9",
+        ),
+    ],
+)
+def test_fixed_items_must_follow_the_rules(fixed, message):
+    placements = [Placement(*values) for values in fixed]
+    with pytest.raises(ValueError) as error:
+        Bin("truck", 4, 4, 4, 9, fixed=placements)
+    assert str(error.value) == f"truck: {message}"
+
+
+def test_a_fixed_item_can_float_and_touch_the_limits():
+    bin = Bin("truck", 4, 4, 4, 5, fixed=[Placement(CUBE, (2, 2, 2))])
+    assert bin.fixed[0].item is CUBE

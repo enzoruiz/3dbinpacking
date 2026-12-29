@@ -22,6 +22,8 @@ from py3dbp import (
     PackingResult,
     Placement,
     Rotation,
+    Shelf,
+    Space,
     pack,
 )
 
@@ -124,9 +126,9 @@ def test_the_data_of_a_result():
     assert [kind["name"] for kind in data["kinds"]] == ["high", "front", "low"]
     assert data["bins"][1]["items"][0][0] == 2
     assert data["bins"][1]["maxWeight"] is None
-    assert [(one["name"], one["count"]) for one in data["unplaced"]] == [
-        ("left", 2),
-        ("low", 1),
+    assert [(o["name"], o["count"], o["reason"]) for o in data["unplaced"]] == [
+        ("left", 2, "no room was found for it"),
+        ("low", 1, "no room was found for it"),
     ]
 
 
@@ -212,6 +214,7 @@ def get_colors(browser):
     return {
         name: [int(value) / 255 for value in re.findall(r"\d+", color)]
         for name, color in colors.items()
+        if color != "rgba(0, 0, 0, 0)"  # a shelf or a zone, which are not one color
     }
 
 
@@ -272,7 +275,9 @@ def test_the_texts_of_the_page(browser):
     assert browser.text("#bin-data") == (
         "10 × 10 × 10 · 25.6% full · 3 items · weight 6 of 20"
     )
-    assert browser.text("#unplaced-list") == "2 × left 9 × 9 × 9"
+    assert browser.text("#unplaced-list") == (
+        "2 × left 9 × 9 × 9 · no room was found for it"
+    )
     assert browser.text("#item-list").splitlines()[:3] == [
         "1. low",
         "at 0, 0, 0",
@@ -621,3 +626,165 @@ def test_both_ways_to_draw_give_the_same(tmp_path):
     for one, other in zip(*photos, strict=True):
         different = abs(one - other).max(axis=2) > 0.1
         assert different.mean() < 0.01  # only some points of the edges
+
+
+# What is already in the bin, the shelves and the zones that stay empty.
+
+SAFE = Item("safe", 4, 4, 4, 9, rotations=FIXED)
+FULL = PackedBin(
+    Bin(
+        "crate",
+        10,
+        10,
+        10,
+        50,
+        fixed=[put(SAFE, 6, 0, 6)],
+        shelves=[Shelf(5, "0.5", 7)],
+        blocked=[Space((0, 6, 0), (4, 4, 10))],
+    ),
+    (put(LOW, 0, 0, 6), put(HIGH, 6, "5.5", 6)),
+)
+
+
+def test_the_data_of_what_is_in_the_bin():
+    (packed,) = read_data(FULL.to_html())["bins"]
+    assert packed["extras"] == [
+        {
+            "type": "fixed",
+            "name": "safe",
+            "position": ["6", "0", "6"],
+            "size": ["4", "4", "4"],
+            "weight": "9",
+            "rotation": "WHD",
+        },
+        {
+            "type": "shelf",
+            "name": "Shelf at 5",
+            "position": ["0", "5", "0"],
+            "size": ["10", "0.5", "10"],
+            "weight": "1",
+            "maxWeight": "7",
+        },
+        {
+            "type": "zone",
+            "name": "Keep empty",
+            "position": ["0", "6", "0"],
+            "size": ["4", "4", "10"],
+        },
+    ]
+    assert len(packed["items"]) == 2
+    assert read_data(SCENE.to_html())["bins"][0]["extras"] == []
+
+
+def test_each_shelf_has_only_the_weight_that_is_on_it():
+    shelves = [Shelf(6, 1), Shelf(2, 1)]
+    fixed = [put(Item("fixed", 1, 1, 1, 5), 9, 3, 9)]
+    crate = Bin("crate", 10, 10, 10, shelves=shelves, fixed=fixed)
+    new = [put(Item(f"{y}", 1, 1, 1, w), 0, y, 0) for y, w in ((0, 1), (3, 2), (7, 4))]
+    (packed,) = read_data(PackedBin(crate, tuple(new)).to_html())["bins"]
+    weights = {one["name"]: one["weight"] for one in packed["extras"][1:]}
+    assert weights == {"Shelf at 6": "4", "Shelf at 2": "7"}
+
+
+@needs_chrome
+def test_the_lists_have_what_is_in_the_bin(browser):
+    browser.open(FULL.to_html())
+    assert browser.text("#bin-data") == (
+        "10 × 10 × 10 · 19.2% full · 2 items · 1 already there · weight 12 of 50"
+    )
+    assert browser.text("#step-text") == "2 of 2 items"
+    lines = browser.text("#item-list").splitlines()
+    titles = ["1. low", "2. high", "Already there", "safe"]
+    titles += ["Shelves", "Shelf at 5", "Keep empty", "Keep empty"]
+    assert [line for line in lines if not line.startswith(("at ", "size "))] == titles
+
+    browser.run("document.querySelector('#search').value = 'safe'")
+    browser.run("document.querySelector('#search').dispatchEvent(new Event('input'))")
+    lines = browser.text("#item-list").splitlines()
+    assert lines[:2] == ["Already there", "safe"]
+    assert len(lines) == 4
+
+    browser.open(SCENE.to_html())
+    assert "Already there" not in browser.text("#item-list")
+    assert "Already there" not in browser.text("#kind-list")
+
+
+@needs_chrome
+def test_a_click_in_the_list_shows_what_it_is(browser):
+    browser.open(FULL.to_html())
+    browser.press("#item-list li:nth-child(6) button")
+    assert browser.text("#selected-title") == "Shelf at 5"
+    assert browser.text("#selected-data").splitlines()[-2:] == [
+        "Weight on it",
+        "1 of 7",
+    ]
+    assert browser.run("location.hash") == "#extra=2"
+    browser.press("#item-list li:nth-child(8) button")
+    assert browser.text("#selected-title") == "Keep empty"
+    assert "Weight" not in browser.text("#selected-data")
+
+    browser.open(FULL.to_html(), "#extra=1")
+    assert browser.text("#selected-title") == "safe"
+    assert browser.text("#selected-data").splitlines()[-1] == "9"
+    browser.type("Escape")
+    assert is_nothing_selected(browser)
+
+
+@needs_chrome
+def test_a_click_in_the_drawing_selects_what_is_in_the_bin(browser):
+    browser.open(FULL.to_html(), "#view=front")
+    for x, y, name in (
+        (0.8, 0.2, "safe"),
+        (0.2, 0.525, "Shelf at 5"),
+        (0.2, 0.8, "Keep empty"),
+        (0.2, 0.2, "1. low"),
+    ):
+        browser.click(*get_place(browser, x, y))
+        assert browser.text("#selected-title") == name
+
+
+@needs_chrome
+def test_what_is_in_the_bin_is_not_a_step(browser, tmp_path):
+    browser.open(FULL.to_html(), "#view=front&step=0")
+    colors = get_colors(browser)
+    photo = take_photo(browser, tmp_path)
+    assert find_name(photo, colors, *get_place(browser, 0.7, 0.2)) == "Already there"
+    assert find_name(photo, colors, *get_place(browser, 0.2, 0.2)) is None
+
+    browser.press("#more")
+    assert browser.text("#step-text") == "1 of 2 items"
+    photo = take_photo(browser, tmp_path)
+    assert find_name(photo, colors, *get_place(browser, 0.2, 0.2)) == "low"
+
+
+@needs_chrome
+def test_each_part_can_be_hidden(browser, tmp_path):
+    browser.open(FULL.to_html(), "#view=front")
+    count_inputs = "document.querySelectorAll('#kind-list input').length"
+    assert browser.run(count_inputs) == 5
+    points = {"fixed": (0.7, 0.2), "shelf": (0.3, 0.525), "zone": (0.2, 0.8)}
+    empty = take_photo(browser, tmp_path)[
+        tuple(round(v) for v in reversed(get_place(browser, 0.5, 0.8)))
+    ]
+    for kind, point in points.items():
+        x, y = map(round, get_place(browser, *point))
+
+        def differs(x=x, y=y):
+            area = take_photo(browser, tmp_path)[y - 2 : y + 3, x - 2 : x + 3]
+            return abs(area - empty).max() > 0.05
+
+        assert differs(), kind
+        browser.press(f"#kind-list input[data-kind={kind}]")
+        assert not differs(), kind
+        browser.press(f"#kind-list input[data-kind={kind}]")
+        assert differs(), kind
+
+
+@needs_chrome
+def test_what_is_under_a_shelf_can_be_seen(browser, tmp_path):
+    browser.open(FULL.to_html(), "#view=top")
+    x, y = map(round, get_place(browser, 0.2, 0.2))
+    with_low = take_photo(browser, tmp_path)[y, x].copy()
+    browser.press("#kind-list input")  # the first kind is "low"
+    without = take_photo(browser, tmp_path)[y, x]
+    assert abs(with_low - without).max() > 0.05
