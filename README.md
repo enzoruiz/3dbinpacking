@@ -5,176 +5,234 @@
 [![PyPI](https://img.shields.io/pypi/v/py3dbp)](https://pypi.org/project/py3dbp/)
 [![Python versions](https://img.shields.io/pypi/pyversions/py3dbp)](https://pypi.org/project/py3dbp/)
 
-3D Bin Packing implementation based on [this paper](https://github.com/enzoruiz/3dbinpacking/blob/master/erick_dube_507-034.pdf). The code is based on [gedex](https://github.com/gedex/bp3d) implementation in Go.
+py3dbp finds where to put box-shaped items inside bins: boxes, pallets, trucks or containers.
+It checks every result before it gives it to you, and it tells you when the result is proved to be the best one.
 
-## Features
-1. Sorting Bins and Items:
-    ```[bigger_first=False/True]``` By default all the bins and items are sorted from the smallest to the biggest, also it can be vice versa, to make the packing in such ordering.
-2. Item Distribution:
-    - ```[distribute_items=True]``` From a list of bins and items, put the items in the bins that at least one item be in one bin that can be fitted. That is, distribute all the items in all the bins so that they can be contained.
-    - ```[distribute_items=False]``` From a list of bins and items, try to put all the items in each bin and in the end it show per bin all the items that was fitted and the items that was not.
-3. Number of decimals:
-    ```[number_of_decimals=X]``` Define the limits of decimals of the inputs and the outputs. By default is 3.
+Do you use version 1.x? The API is new in 2.0. Read [MIGRATION.md](https://github.com/enzoruiz/3dbinpacking/blob/master/MIGRATION.md) first.
 
 ## Install
 
-```
+```sh
 pip install py3dbp
 ```
 
-Requires Python 3.11 or newer.
+Requires Python 3.11 or newer. It needs no other packages.
 
-## Basic Explanation
+## Example
 
-Bin and Items have the same creation params:
-```
-my_bin = Bin(name, width, height, depth, max_weight)
-my_item = Item(name, width, height, depth, weight)
-```
-Sizes must be greater than 0 and weights cannot be negative. Otherwise you get a `ValueError`.
+```python
+from py3dbp import Bin, Item, pack
 
-Packer have three main functions:
-```
-packer = Packer()           # PACKER DEFINITION
+shoes = Item("shoes", 30, 20, 12, weight=1.5)  # name, width, height, depth
+book = Item("book", 24, 17, 3, weight=0.8)
+lamp = Item("lamp", 15, 28, 15, weight=2)
+box = Bin("box", 40, 30, 30, max_weight=20)
 
-packer.add_bin(my_bin)      # ADDING BINS TO PACKER
-packer.add_item(my_item)    # ADDING ITEMS TO PACKER
+items = [shoes] * 4 + [book] * 2 + [lamp]
+result = pack(items, [box] * 5)
 
-packer.pack()               # PACKING - by default (bigger_first=False, distribute_items=False, number_of_decimals=3)
-```
-
-Choose which rotations an item can use. `RotationType.UPRIGHT` lets it turn around but not tip over: its height stays vertical.
-```
-from py3dbp import Item, RotationType
-
-Item(name, width, height, depth, weight, allowed_rotations=RotationType.UPRIGHT)
-Item(name, width, height, depth, weight, allowed_rotations=[RotationType.RT_WHD])   # NO ROTATION
+print(f"{result.bins_used} bins used, best possible: {result.is_optimal}")
+for packed in result.bins:
+    print(f"{packed.bin.name}, {packed.volume_usage:.0%} full")
+    for placement in packed.placements:
+        x, y, z = placement.position
+        print(f"  {placement.item.name} at ({x}, {y}, {z})")
 ```
 
-Protect fragile items. These limits also apply to `put_item()`.
-```
-Item(name, width, height, depth, weight, stackable=False)           # NOTHING ABOVE IT, NOT EVEN WITH A GAP
-Item(name, width, height, depth, weight, max_weight_on_top=20)      # HOLDS UP TO 20, COUNTING THE WHOLE STACK
-```
-An item that rests on several others splits its weight among them, by contact area. An item that floats puts no weight on others, so use `max_weight_on_top` together with `min_support` (see below).
+It prints:
 
-Choose what goes first, for bins and items separately: `"smaller_first"`, `"bigger_first"` or `"unchanged"` (keep the order of the list).
-```
-packer.pack(bin_order="smaller_first", item_order="bigger_first")
-```
-
-Keep items from floating. `min_support` is the part of its base, from 0 to 1, that each item needs to have on the floor or on other items. The default is 0: items can float. The vertical axis is the height.
-```
-packer.pack(min_support=0.8)    # AT LEAST 80% OF THE BASE IS SUPPORTED
-```
-Items that you place with `put_item()` are not checked.
-
-After packing:
-```
-packer.bins                 # GET ALL BINS OF PACKER
-my_bin.items                # GET ALL FITTED ITEMS IN EACH BIN
-my_bin.unfitted_items       # GET ALL UNFITTED ITEMS IN EACH BIN
-packer.unfit_items          # GET ALL ITEMS THAT DID NOT FIT IN ANY BIN
-
-my_bin.get_volume_usage()   # USED PART OF THE BIN, FROM 0.0 TO 1.0
-my_bin.get_used_volume()    # VOLUME OF ITS ITEMS
-my_bin.get_total_weight()   # WEIGHT OF ITS ITEMS
-
-packer.to_dict()            # THE WHOLE RESULT, READY FOR json.dumps() - also my_bin.to_dict() and my_item.to_dict()
+```text
+2 bins used, best possible: True
+box, 87% full
+  shoes at (0, 0, 0)
+  shoes at (20, 0, 0)
+  shoes at (0, 0, 12)
+  shoes at (20, 0, 12)
+  book at (0, 0, 27)
+  book at (17, 0, 27)
+box, 18% full
+  lamp at (0, 0, 0)
 ```
 
-See a bin in 3D. This needs matplotlib: `pip install "py3dbp[plot]"`.
-```
-figure = my_bin.plot()
-figure.savefig("bin.png")   # SAVE IT
-```
-To open it in a window instead, call `matplotlib.pyplot.show()` after `plot()`.
+The next examples continue from this one.
 
-Read positions and rotations from `my_bin.items`. With `distribute_items=False`, each bin has its own copies of the items, and only the last bin in `packer.bins` holds the objects you added.
+## Items
 
-With `distribute_items=True`, `packer.items` also keeps only the items that did not fit in any bin.
+```python
+from py3dbp import UPRIGHT_ROTATIONS, Rotation
 
-Calling `pack()` again empties the bins and packs their items again. Items that `pack()` did not place, such as those you put in a bin with `my_bin.put_item(item, position)`, stay in place.
-
-
-To change a result by hand:
-```
-my_bin.remove_item(my_item)     # TAKE OUT ONE ITEM OF my_bin.items
-my_bin.clear()                  # EMPTY THE BIN
-my_bin.put_item(my_item, [0, 0, 0])     # ADD AN ITEM AT A POSITION - returns False if it does not fit
+Item("vase", 10, 25, 10, weight=1, rotations=UPRIGHT_ROTATIONS)
+Item("sign", 60, 40, 2, weight=1, rotations=[Rotation.WHD])
+Item("glass", 10, 10, 10, weight=1, stackable=False)
+Item("crate", 40, 30, 30, weight=9, max_weight_on_top=20)
 ```
 
-The other items do not move. These changes last until the next `pack()`, which starts over with the items it had placed. With `distribute_items=True`, items that you take out are not packed again.
+- **Sizes** use any unit, but the same one for items and bins. They must be greater than 0.
+- **`weight`** is optional. The default is 0.
+- **`rotations`** says how the item can turn. By default, it can turn in every direction. With `UPRIGHT_ROTATIONS` its height stays vertical. `[Rotation.WHD]` means no rotation.
+- **`stackable=False`** means that nothing can be above the item, not even with a gap.
+- **`max_weight_on_top`** is the weight that the item can hold, counting the whole stack above it. An item that rests on several others splits its weight among them, by contact area. An item that floats puts no weight on others, so use this together with `min_support`.
 
+Items and bins never change. You can use the same object many times: `[shoes] * 4` is four pairs of shoes.
 
-## Usage
+Numbers can be `int`, `float`, `str` or `Decimal`. They are used as you write them and never rounded: `0.1` is exactly one tenth. The numbers in the result are `Decimal`. Use `float()` to mix them with floats.
 
-```
-from py3dbp import Packer, Bin, Item
+## Bins
 
-packer = Packer()
+```python
+small = Bin("small", 20, 20, 20, cost=3)
+large = Bin("large", 40, 20, 20, max_weight=50, cost=5)
 
-packer.add_bin(Bin('small-envelope', 11.5, 6.125, 0.25, 10))
-packer.add_bin(Bin('large-envelope', 15.0, 12.0, 0.75, 15))
-packer.add_bin(Bin('small-box', 8.625, 5.375, 1.625, 70.0))
-packer.add_bin(Bin('medium-box', 11.0, 8.5, 5.5, 70.0))
-packer.add_bin(Bin('medium-2-box', 13.625, 11.875, 3.375, 70.0))
-packer.add_bin(Bin('large-box', 12.0, 12.0, 5.5, 70.0))
-packer.add_bin(Bin('large-2-box', 23.6875, 11.75, 3.0, 70.0))
-
-packer.add_item(Item('50g [powder 1]', 3.9370, 1.9685, 1.9685, 1))
-packer.add_item(Item('50g [powder 2]', 3.9370, 1.9685, 1.9685, 2))
-packer.add_item(Item('50g [powder 3]', 3.9370, 1.9685, 1.9685, 3))
-packer.add_item(Item('250g [powder 4]', 7.8740, 3.9370, 1.9685, 4))
-packer.add_item(Item('250g [powder 5]', 7.8740, 3.9370, 1.9685, 5))
-packer.add_item(Item('250g [powder 6]', 7.8740, 3.9370, 1.9685, 6))
-packer.add_item(Item('250g [powder 7]', 7.8740, 3.9370, 1.9685, 7))
-packer.add_item(Item('250g [powder 8]', 7.8740, 3.9370, 1.9685, 8))
-packer.add_item(Item('250g [powder 9]', 7.8740, 3.9370, 1.9685, 9))
-
-packer.pack()
-
-for b in packer.bins:
-    print(":::::::::::", b.string())
-
-    print("FITTED ITEMS:")
-    for item in b.items:
-        print("====> ", item.string())
-
-    print("UNFITTED ITEMS:")
-    for item in b.unfitted_items:
-        print("====> ", item.string())
-
-    print("***************************************************")
-    print("***************************************************")
-
+bins = [small] * 4 + [large] * 2
 ```
 
-## Known Limitations
+- Each bin in the list can be used once. To have several equal ones, repeat it: `[small] * 4`.
+- **`max_weight`** is optional. Without it, there is no limit.
+- **`cost`** is what you pay for using the bin. The default is 1, so the total cost is the number of bins.
 
-- Sizes and weights are rounded to `number_of_decimals`: items up, and bins and `max_weight_on_top` down, so an accepted item always fits. Items that you place with `put_item()` are not rounded. If your sizes have more than 3 decimals and must fit exactly, raise `number_of_decimals` in the first call to `pack()`: rounding changes the `Bin` and `Item` objects.
-- To keep the positions of an earlier result, create new `Item` objects before you pack into other bins. Packing the same objects again overwrites the positions in the last bin.
-- Items can be placed without support, unless you use `min_support`. With it, fewer items may fit.
-- The packing is a fast approximation, not the optimal one. `bigger_first=True` usually fills bins better.
+## Goals
 
-## Latest Stable Version
-    py3dbp==1.4.1
+Every goal first places as much volume as possible. Then:
 
-## Versioning
-- **1.x**
-    - Two ways to distribute items (all items in all bins - all items in each bin).
-    - Get per bin the fitted and unfitted items.
-    - Set the limit of decimals of inputs and outputs.
-- **0.x**
-    - Try to put all items in the first bin that can fit at least one.
+- **`Goal.FEWEST_BINS`** (the default) looks for the lowest total cost. If you do not set `cost`, that means the fewest bins.
+- **`Goal.FILL_BIN`** uses only one bin of the list: the one where the most volume fits. If there is a tie, it looks for the cheapest one.
 
-See the [changelog](https://github.com/enzoruiz/3dbinpacking/blob/master/CHANGELOG.md) for details.
+```python
+from py3dbp import Goal
+
+cubes = [Item("cube", 10, 10, 10)] * 20
+
+cheapest = pack(cubes, bins)
+print([packed.bin.name for packed in cheapest.bins], cheapest.cost)
+
+one_bin = pack(cubes, bins, goal=Goal.FILL_BIN)
+print([packed.bin.name for packed in one_bin.bins], len(one_bin.unplaced))
+```
+
+```text
+['small', 'large'] 8
+['large'] 4
+```
+
+## Keep items from floating
+
+By default, items can float. `min_support` is the part of its base, from 0 to 1, that each item needs to have on the floor or on other items.
+
+```python
+result = pack(items, [box] * 5, min_support=0.8)
+```
+
+The height is the vertical axis. A high `min_support` can leave more items out or use more bins.
+
+## Give it more time
+
+Without a time limit, `pack()` is fast, and the same input always gives the same result. With `time_limit`, in seconds, it uses that time to look for a better result or for a proof that there is none. It stops before if it finds the proof.
+
+```python
+result = pack(items, [box] * 5, time_limit=10)
+```
+
+## Read the result
+
+```python
+result.is_complete  # True if every item has a place
+result.unplaced  # the items without a place
+result.bins_used
+result.cost
+result.placed_volume
+
+for packed in result.bins:  # only the used bins
+    packed.bin  # the Bin that you gave
+    packed.volume_usage  # from 0.0 to 1.0
+    packed.used_volume
+    packed.total_weight
+
+    for placement in packed.placements:
+        placement.item  # the Item that you gave
+        placement.position  # its lowest corner: x, y, z
+        placement.size  # after the rotation: along the width, height and depth
+        placement.rotation
+```
+
+A position starts at (0, 0, 0), a corner on the floor of the bin. `x` goes along the width, `y` goes up along the height and `z` goes along the depth.
+
+**Empty spaces.** `empty_spaces()` returns the largest empty spaces of a bin, the biggest first. They can overlap, so do not add up their volumes.
+
+```python
+space = result.bins[0].empty_spaces()[0]
+print(space.position, space.size, space.volume)
+```
+
+**JSON.** `to_dict()` describes the whole result, or one bin, with values that `json` accepts.
+
+```python
+import json
+
+text = json.dumps(result.to_dict())
+```
+
+**3D view.** `plot()` draws one bin with matplotlib. Install it with `pip install "py3dbp[plot]"`.
+
+```python
+figure = result.bins[0].plot()
+figure.savefig("bin.png")
+```
+
+To open a window instead, call `matplotlib.pyplot.show()` after `plot()`.
+
+## How you know it is right
+
+**The result is correct.** Before `pack()` returns, a separate check goes over the whole result: nothing overlaps, everything is inside its bin, every limit is respected and no item is lost or repeated. If it ever finds a mistake, you get a `PackingError` and not a wrong result.
+
+You can run the same check yourself:
+
+```python
+from py3dbp import find_problems
+
+result.is_valid  # True
+result.check()  # a list of problems in plain English: empty if all is right
+find_problems(result)  # the same list
+```
+
+To check a single bin, use `find_bin_problems(packed, min_support)`.
+
+**The result is the best one, when there is a proof.** `result.is_optimal` is `True` only if it is proved that no other packing is better.
+
+- `False` means "not proved". It does not mean "not optimal": the result can still be the best one.
+- "Better" is about the placed volume first and the cost second. It is not about other things, such as how the weight is spread.
+- It is for the options that you used. With other rotations, another `min_support` or another goal, there can be a better result.
+
+Without a proof, two numbers tell you how far the result can be from the best one:
+
+- **`volume_bound`**: no packing places more volume than this. Compare it with `placed_volume`.
+- **`cost_bound`**: no packing that places at least the same volume costs less than this. Compare it with `cost`.
+
+For example, if `cost` is 5 and `cost_bound` is 4, a packing with a cost of 4 may exist, but not one with a cost of 3.
+
+## Known limits
+
+- With many items, there is often no proof. The result is still checked.
+- Items can float, unless you use `min_support`.
+- You cannot fix items in place or add shelves yet.
+- With `time_limit`, the result depends on how fast the computer is.
+- Without a limit, `pack()` usually takes less than half a second. A shorter `time_limit` can give a worse result.
+- `time_limit` is approximate. A first answer and the final check always finish, even if they need more time.
+
+## How good it is
+
+See [benchmarks](https://github.com/enzoruiz/3dbinpacking/blob/master/benchmarks/README.md).
+
+## Changes
+
+See the [changelog](https://github.com/enzoruiz/3dbinpacking/blob/master/CHANGELOG.md).
 
 ## Contributing
 
 See [CONTRIBUTING.md](https://github.com/enzoruiz/3dbinpacking/blob/master/CONTRIBUTING.md).
 
 ## Credit
+
+Version 1.x, where this library started, was based on these projects and this paper:
 
 * https://github.com/bom-d-van/binpacking
 * https://github.com/gedex/bp3d

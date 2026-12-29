@@ -7,7 +7,8 @@ from math import lcm
 from typing import TYPE_CHECKING, Any
 
 from ._numbers import add, from_fraction, multiply
-from ._spaces import Region, cut
+from ._spaces import Space as Region
+from ._spaces import cut
 from .models import Bin, Goal, Item, Rotation, Size
 
 if TYPE_CHECKING:
@@ -84,13 +85,14 @@ class PackedBin:
         # Whole numbers are exact, and much faster than fractions.
         ratios = [[side.as_integer_ratio() for side in corner] for corner in corners]
         unit = lcm(*(bottom for corner in ratios for _, bottom in corner))
-        whole, *boxes = [
-            tuple(top * (unit // bottom) for top, bottom in corner) for corner in ratios
-        ]
+        regions: list[Region] = []
+        for corner in ratios:
+            x1, y1, z1, x2, y2, z2 = (top * (unit // bottom) for top, bottom in corner)
+            regions.append((x1, y1, z1, x2, y2, z2))
 
-        spaces: list[Region] = [whole]
-        for x1, y1, z1, x2, y2, z2 in boxes:
-            spaces = cut(spaces, (x1, y1, z1, x2, y2, z2))
+        spaces = regions[:1]  # the whole bin
+        for region in regions[1:]:
+            spaces = cut(spaces, region)
 
         found = []
         for x1, y1, z1, x2, y2, z2 in spaces:
@@ -133,7 +135,7 @@ class PackedBin:
 class PackingResult:
     """The whole answer, with what is needed to check it.
 
-    lower_bound: no packing that places at least this volume costs less.
+    cost_bound: no packing that places at least this volume costs less.
     volume_bound: no packing places more volume.
     """
 
@@ -143,7 +145,7 @@ class PackingResult:
     unplaced: tuple[Item, ...]
     goal: Goal
     min_support: Decimal
-    lower_bound: Decimal
+    cost_bound: Decimal
     volume_bound: Decimal
 
     @property
@@ -166,7 +168,7 @@ class PackingResult:
     @property
     def is_optimal(self) -> bool:
         """Tell if it is proved that no packing is better, in volume and in cost."""
-        return self.placed_volume == self.volume_bound and self.cost == self.lower_bound
+        return self.placed_volume == self.volume_bound and self.cost == self.cost_bound
 
     def check(self) -> list[str]:
         """Check everything again, apart from the search. No problems, empty list."""
@@ -187,7 +189,7 @@ class PackingResult:
             "is_optimal": self.is_optimal,
             "bins_used": self.bins_used,
             "cost": float(self.cost),
-            "lower_bound": float(self.lower_bound),
+            "cost_bound": float(self.cost_bound),
             "placed_volume": float(self.placed_volume),
             "volume_bound": float(self.volume_bound),
             "bins": [packed.to_dict() for packed in self.bins],

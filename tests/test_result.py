@@ -20,7 +20,7 @@ def place(item, *position, rotation=Rotation.WHD):
     return Placement(item, triple(*position), rotation)
 
 
-def make_result(*bins, unplaced=(), lower_bound=1, volume_bound=1, **options):
+def make_result(*bins, unplaced=(), cost_bound=1, volume_bound=1, **options):
     values = {
         "items": (*(p.item for b in bins for p in b.placements), *unplaced),
         "given_bins": tuple(packed.bin for packed in bins),
@@ -28,7 +28,7 @@ def make_result(*bins, unplaced=(), lower_bound=1, volume_bound=1, **options):
         "unplaced": tuple(unplaced),
         "goal": Goal.FEWEST_BINS,
         "min_support": Decimal(0),
-        "lower_bound": Decimal(lower_bound),
+        "cost_bound": Decimal(cost_bound),
         "volume_bound": Decimal(volume_bound),
     }
     return PackingResult(**{**values, **options})
@@ -141,14 +141,14 @@ def test_totals_of_a_result():
 
 
 @pytest.mark.parametrize(
-    ("lower_bound", "volume_bound", "is_optimal"),
+    ("cost_bound", "volume_bound", "is_optimal"),
     [(1, 1, True), ("0.9", 1, False), (1, "1.1", False)],
 )
 def test_a_result_is_optimal_when_it_reaches_both_bounds(
-    lower_bound, volume_bound, is_optimal
+    cost_bound, volume_bound, is_optimal
 ):
     packed = PackedBin(Bin("bin", 2, 2, 2), (place(Item("a", 1, 1, 1), 0, 0, 0),))
-    result = make_result(packed, lower_bound=lower_bound, volume_bound=volume_bound)
+    result = make_result(packed, cost_bound=cost_bound, volume_bound=volume_bound)
     assert result.is_optimal is is_optimal
 
 
@@ -192,7 +192,7 @@ def test_to_dict_gives_plain_values():
         "is_optimal": False,
         "bins_used": 1,
         "cost": 7.0,
-        "lower_bound": 1.0,
+        "cost_bound": 1.0,
         "placed_volume": 1.0,
         "volume_bound": 1.0,
         "bins": [

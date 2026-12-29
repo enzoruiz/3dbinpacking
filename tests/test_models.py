@@ -117,3 +117,8 @@ def test_equal_values_are_the_same_item_or_bin():
     assert Item("a", 1, 2, 3) != Item("b", 1, 2, 3)
     assert Item("a", 1, 2, 3) != Item("a", 1, 2, 3, stackable=False)
     assert Bin("a", 1, 2, 3) != Bin("a", 1, 2, 3, cost=2)
+
+
+def test_one_rotation_does_not_need_a_list():
+    item = Item("a", 1, 2, 3, rotations=Rotation.HWD)
+    assert item.rotations == (Rotation.HWD,)

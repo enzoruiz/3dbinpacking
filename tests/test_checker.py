@@ -37,7 +37,7 @@ def make_result(*bins, items=None, given_bins=None, unplaced=(), **options):
         "unplaced": tuple(unplaced),
         "goal": Goal.FEWEST_BINS,
         "min_support": Decimal(0),
-        "lower_bound": Decimal(0),
+        "cost_bound": Decimal(0),
         "volume_bound": Decimal(10**9),
     }
     return PackingResult(**{**values, **options})
@@ -422,10 +422,10 @@ def test_the_check_shares_no_code_with_the_search():
 
 def test_a_result_cannot_beat_its_own_bounds():
     packed = pack(place(CUBE, 0, 0, 0))
-    exact = make_result(packed, lower_bound=Decimal(1), volume_bound=Decimal(1))
-    cheap = make_result(packed, lower_bound=Decimal(2))
+    exact = make_result(packed, cost_bound=Decimal(1), volume_bound=Decimal(1))
+    cheap = make_result(packed, cost_bound=Decimal(2))
     large = make_result(packed, volume_bound=Decimal("0.5"))
 
     assert find_problems(exact) == []
-    assert find_problems(cheap) == ["it costs less than its lower bound of 2"]
+    assert find_problems(cheap) == ["it costs less than its bound of 2"]
     assert find_problems(large) == ["it places more volume than its bound of 0.5"]

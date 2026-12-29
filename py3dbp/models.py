@@ -66,11 +66,11 @@ class Item:
         depth: Number,
         weight: Number = 0,
         *,
-        rotations: Iterable[Rotation] = ALL_ROTATIONS,
+        rotations: Iterable[Rotation] | Rotation = ALL_ROTATIONS,
         stackable: bool = True,
         max_weight_on_top: Number | None = None,
     ) -> None:
-        allowed = tuple(rotations)
+        allowed = (rotations,) if isinstance(rotations, Rotation) else tuple(rotations)
         if not allowed or not all(isinstance(r, Rotation) for r in allowed):
             raise ValueError(
                 f"{name}: rotations needs one or more Rotation values, got {allowed}"
