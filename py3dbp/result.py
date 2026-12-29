@@ -114,6 +114,12 @@ class PackedBin:
 
         return plot_bin(self)
 
+    def to_html(self) -> str:
+        """Return a web page with this bin in 3D. See PackingResult.to_html()."""
+        from .webpage import make_bin_page
+
+        return make_bin_page(self)
+
     def to_dict(self) -> dict[str, Any]:
         """Describe the bin and its items with values that json accepts."""
         limit = self.bin.max_weight
@@ -179,6 +185,16 @@ class PackingResult:
     @property
     def is_valid(self) -> bool:
         return not self.check()
+
+    def to_html(self) -> str:
+        """Return a web page to see all the bins in 3D and find each item.
+
+        Write it to a file and open it in a browser. It has everything inside: it needs
+        no internet and no other files.
+        """
+        from .webpage import make_result_page
+
+        return make_result_page(self)
 
     def to_dict(self) -> dict[str, Any]:
         """Describe the result with values that json accepts."""

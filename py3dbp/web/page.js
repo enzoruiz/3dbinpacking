@@ -1,0 +1,891 @@
+"use strict";
+(() => {
+  const data = JSON.parse(document.getElementById("data").textContent);
+  const get = (id) => document.getElementById(id);
+  const TIMES = " \u00d7 ";
+  // How much it turns, how much it looks down, and half of what it sees from top to
+  // bottom at a distance of 1. With very little, it is far and there is no perspective:
+  // what is behind looks as large as what is in front, as on a plan.
+  const VIEWS = {
+    "3d": [0.62, 0.48, 0.287],
+    front: [0, 0, 0.01],
+    side: [Math.PI / 2, 0, 0.01],
+    top: [0, Math.PI / 2, 0.01],
+  };
+
+  // The state. Bins and items count from 0 here, and from 1 on the screen.
+  let current = 0;
+  let step = 0; // how many items are shown
+  let selected = -1;
+  let hovered = -1;
+  let hidden = new Set(); // kinds
+  let seeThrough = false;
+  let viewName = "3d"; // empty when the user has turned the bin
+
+  let bin = null;
+  let boxes = []; // the items of the bin, from 0 to 1: [x1, y1, z1, x2, y2, z2]
+  let room = [1, 1, 1]; // the size of the bin in the same unit
+  let rows = []; // the buttons of the list of items
+
+  function make(tag, text, className) {
+    const element = document.createElement(tag);
+    if (text !== undefined) element.textContent = text;
+    if (className) element.className = className;
+    return element;
+  }
+
+  function count(number, one, many) {
+    return number + " " + (number === 1 ? one : many);
+  }
+
+  function percent(part) {
+    // It never says 100% if something is empty.
+    const value = Math.min(100, Math.round(part * 1000) / 10);
+    return (part < 1 ? Math.min(99.9, value) : value) + "%";
+  }
+
+  // Colors: some that are easy to tell apart, and then any number of others.
+
+  const COLORS = [
+    [76, 139, 217], [240, 162, 60], [92, 178, 112], [214, 96, 98], [148, 121, 205],
+    [70, 182, 184], [232, 199, 75], [222, 131, 180], [150, 118, 94], [154, 168, 184],
+  ].map((color) => color.map((value) => value / 255));
+
+  function getColor(kind) {
+    if (kind < COLORS.length) return COLORS[kind];
+    const hue = (kind * 137.508) % 360;
+    const light = [0.62, 0.5, 0.72][kind % 3];
+    const strong = 0.55 * Math.min(light, 1 - light);
+    return [0, 8, 4].map((n) => {
+      const k = (n + hue / 30) % 12;
+      return light - strong * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    });
+  }
+
+  function toCss(color) {
+    return "rgb(" + color.map((value) => Math.round(value * 255)).join(",") + ")";
+  }
+
+  function makeSwatch(kind) {
+    const swatch = make("i", undefined, "color");
+    swatch.style.background = toCss(getColor(kind));
+    return swatch;
+  }
+
+  // The lists
+
+  function fillPage() {
+    get("title").textContent = data.title;
+    const summary = get("summary");
+    const left = data.unplaced.reduce((total, item) => total + item.count, 0);
+    if (data.summary) {
+      const { cost, costBound, isOptimal } = data.summary;
+      const add = (text, className) => summary.append(make("li", text, className));
+      add(count(data.bins.length, "bin used", "bins used"));
+      add("Cost " + cost + (cost === costBound ? "" : " (no packing costs less than " + costBound + ")"));
+      if (left) add(count(left, "item without a place", "items without a place"), "warn");
+      else add("All the items have a place", "good");
+      if (isOptimal) add("Proved: no other packing is better", "good");
+      else add("Not proved: a better packing may exist");
+    }
+
+    for (const item of data.unplaced) {
+      const row = make("li", item.count + TIMES + item.name + " ");
+      row.append(make("small", item.size.join(TIMES)));
+      get("unplaced-list").append(row);
+    }
+    get("unplaced").hidden = !left;
+    get("app").hidden = false;
+
+    if (!data.bins.length) {
+      get("nothing").hidden = false;
+      get("scene").hidden = true;
+      document.querySelector("aside").hidden = true;
+      document.querySelector("main").className = "empty";
+      return false;
+    }
+    if (data.bins.length > 1) {
+      document.querySelector("main").className = "several";
+      get("bins").hidden = false;
+      data.bins.forEach((one, n) => {
+        const button = make("button");
+        const bar = make("div", undefined, "bar");
+        const full = make("i");
+        full.style.width = one.usage * 100 + "%";
+        bar.append(full);
+        button.type = "button";
+        button.append(
+          make("b", n + 1 + ". " + one.name),
+          bar,
+          make("span", percent(one.usage) + " full"),
+          make("span", count(one.items.length, "item", "items")),
+        );
+        button.addEventListener("click", () => {
+          showBin(n);
+          changed();
+        });
+        const row = make("li");
+        row.append(button);
+        get("bin-list").append(row);
+      });
+    }
+    return true;
+  }
+
+  function showBin(number) {
+    current = number;
+    bin = data.bins[number];
+    step = bin.items.length;
+    selected = hovered = -1;
+    hidden = new Set();
+    get("search").value = "";
+
+    const size = bin.size.map(Number);
+    const unit = Math.max(...size);
+    room = size.map((side) => side / unit);
+    boxes = bin.items.map(([, position, sides]) => {
+      const low = position.map((value) => Number(value) / unit);
+      return [...low, ...sides.map((value, axis) => low[axis] + Number(value) / unit)];
+    });
+
+    get("bin-title").textContent = bin.name;
+    const limit = bin.maxWeight === null ? "" : " of " + bin.maxWeight;
+    const facts = [
+      bin.size.join(TIMES),
+      percent(bin.usage) + " full",
+      count(bin.items.length, "item", "items"),
+      "weight " + bin.weight + limit,
+    ];
+    get("bin-data").textContent = facts.join(" \u00b7 ");
+    get("view").setAttribute("aria-label", "3D view of " + bin.name + ": " + facts.join(", "));
+    for (const [n, button] of get("bin-list").querySelectorAll("button").entries()) {
+      button.setAttribute("aria-current", n === number);
+      if (n === number) button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+
+    const amounts = new Map();
+    for (const [kind] of bin.items) amounts.set(kind, (amounts.get(kind) || 0) + 1);
+    const names = [...amounts.keys()].map((kind) => data.kinds[kind].name);
+    get("kinds").open = amounts.size <= 12; // a very long list is in the way
+    get("kind-list").replaceChildren(
+      ...[...amounts].map(([kind, amount]) => {
+        const label = make("label", undefined, "check");
+        const box = make("input");
+        box.type = "checkbox";
+        box.checked = true;
+        box.dataset.kind = kind;
+        box.addEventListener("change", () => {
+          if (box.checked) hidden.delete(kind);
+          else hidden.add(kind);
+          if (selected >= 0 && !isShown(selected)) selected = -1;
+          changed();
+        });
+        const { name, size } = data.kinds[kind];
+        const isAlone = names.filter((other) => other === name).length === 1;
+        const text = isAlone ? name : name + " " + size.join(TIMES);
+        label.append(box, makeSwatch(kind), make("span", text), make("em", String(amount)));
+        const row = make("li");
+        row.append(label);
+        return row;
+      }),
+    );
+
+    rows = bin.items.map(([kind, position, sides], n) => {
+      const button = make("button");
+      button.type = "button";
+      button.append(
+        makeSwatch(kind),
+        make("b", n + 1 + ". " + data.kinds[kind].name),
+        make("small", "at " + position.join(", ")),
+        make("small", "size " + sides.join(TIMES) + ", weight " + data.kinds[kind].weight),
+      );
+      button.addEventListener("click", () => {
+        select(n === selected ? -1 : n);
+        changed();
+      });
+      return button;
+    });
+    get("item-list").replaceChildren(
+      ...rows.map((button) => {
+        const row = make("li");
+        row.append(button);
+        return row;
+      }),
+    );
+    get("step").max = bin.items.length;
+    filterItems();
+  }
+
+  function filterItems() {
+    const wanted = get("search").value.trim().toLowerCase();
+    let found = 0;
+    rows.forEach((button, n) => {
+      const isFound = data.kinds[bin.items[n][0]].name.toLowerCase().includes(wanted);
+      button.parentElement.hidden = !isFound;
+      found += isFound;
+    });
+    get("no-items").hidden = found > 0;
+  }
+
+  function isShown(number) {
+    return number < step && !hidden.has(bin.items[number][0]);
+  }
+
+  function select(number) {
+    selected = number;
+    if (number < 0) return;
+    // An item that is selected has to be visible.
+    step = Math.max(step, number + 1);
+    hidden.delete(bin.items[number][0]);
+  }
+
+  function setStep(value) {
+    step = Math.max(0, Math.min(bin.items.length, value));
+    if (selected >= step) selected = -1;
+    changed();
+  }
+
+  let announced = "";
+
+  /** Show the state on the whole page, after any change. */
+  function changed() {
+    const total = bin.items.length;
+    get("step").value = step;
+    get("step-text").textContent = step + " of " + total + (total === 1 ? " item" : " items");
+    get("less").disabled = step === 0;
+    get("more").disabled = step === total;
+    for (const box of get("kind-list").querySelectorAll("input")) {
+      box.checked = !hidden.has(Number(box.dataset.kind));
+    }
+    rows.forEach((button, n) => {
+      if (n === selected) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+      button.classList.toggle("later", !isShown(n));
+    });
+
+    get("selected").hidden = selected < 0;
+    let status = "";
+    if (selected >= 0) {
+      const [kind, position, sides, rotation] = bin.items[selected];
+      const { name, weight } = data.kinds[kind];
+      get("selected-title").textContent = selected + 1 + ". " + name;
+      const facts = {
+        "From the left": position[0],
+        "From the floor": position[1],
+        "From the back": position[2],
+        Size: sides[0] + " wide" + TIMES + sides[1] + " high" + TIMES + sides[2] + " deep",
+        Rotation: rotation,
+        Weight: weight,
+      };
+      get("selected-data").replaceChildren(
+        ...Object.entries(facts).flatMap(([term, value]) => [make("dt", term), make("dd", value)]),
+      );
+      status = name + " selected, at " + position.join(", ");
+
+      const row = rows[selected];
+      const list = get("item-list");
+      const top = row.offsetTop;
+      if (top < list.scrollTop) list.scrollTop = top;
+      const bottom = top + row.offsetHeight - list.clientHeight;
+      if (bottom > list.scrollTop) list.scrollTop = bottom + 4;
+    }
+    if (status !== announced) get("status").textContent = announced = status;
+
+    showView();
+    writeAddress();
+    needsBoxes = true;
+    draw();
+  }
+
+  function showView() {
+    for (const button of get("views").children) {
+      button.setAttribute("aria-pressed", button.dataset.view === viewName);
+    }
+  }
+
+  // The address, so that a page can be opened again as it is
+
+  function writeAddress() {
+    const parts = [];
+    if (current) parts.push("bin=" + (current + 1));
+    if (viewName && viewName !== "3d") parts.push("view=" + viewName);
+    if (step < bin.items.length) parts.push("step=" + step);
+    if (selected >= 0) parts.push("item=" + (selected + 1));
+    const address = parts.length ? "#" + parts.join("&") : "";
+    if (address === location.hash) return;
+    try {
+      history.replaceState(null, "", address || location.pathname + location.search);
+    } catch {
+      // Some places where a page can be, such as a notebook, have no address.
+    }
+  }
+
+  function readAddress() {
+    const parts = new URLSearchParams(location.hash.slice(1));
+    const read = (name, least, most) => {
+      const text = parts.get(name);
+      const value = /^\d{1,9}$/.test(text || "") ? Number(text) : -1;
+      return value >= least && value <= most ? value : null;
+    };
+    showBin((read("bin", 1, data.bins.length) || 1) - 1);
+    step = read("step", 0, bin.items.length) ?? step;
+    select((read("item", 1, bin.items.length) || 0) - 1);
+    const wanted = parts.get("view");
+    goTo(Object.hasOwn(VIEWS, wanted) ? wanted : "3d", false);
+    changed();
+  }
+
+  // The camera. It looks at a point and goes around it. The width goes to the right, the
+  // height up, and the depth from the back to the front.
+
+  const canvas = get("view");
+  const stage = get("stage");
+  const camera = { turn: 0, tilt: 0, lens: 1, zoom: 1, move: [0, 0, 0] };
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let trip = null; // the change from one view to another
+
+  function getAxes() {
+    const { turn, tilt } = camera;
+    const [st, ct, sp, cp] = [Math.sin(turn), Math.cos(turn), Math.sin(tilt), Math.cos(tilt)];
+    return {
+      right: [ct, 0, -st],
+      up: [-st * sp, cp, -ct * sp],
+      back: [st * cp, sp, ct * cp], // from the bin to the camera
+    };
+  }
+
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const getAspect = () => Math.max(0.1, stage.clientWidth / Math.max(1, stage.clientHeight));
+
+  /** Return where the camera is, and how far from what it looks at. */
+  function getCamera() {
+    const axes = getAxes();
+    const aspect = getAspect();
+    let first = 0; // the distance to see the whole bin
+    for (let corner = 0; corner < 8; corner++) {
+      const point = room.map((side, axis) => (corner >> axis & 1 ? side : -side) / 2);
+      const nearer = dot(point, axes.back);
+      first = Math.max(
+        first,
+        nearer + Math.abs(dot(point, axes.up)) / camera.lens,
+        nearer + Math.abs(dot(point, axes.right)) / camera.lens / aspect,
+      );
+    }
+    const distance = first * 1.38 * camera.zoom;
+    const centre = room.map((side, axis) => side / 2 + camera.move[axis]);
+    const eye = centre.map((value, axis) => value + axes.back[axis] * distance);
+    return { ...axes, eye, distance, aspect };
+  }
+
+  /** Return the matrix that puts a point of the bin on the screen, column by column. */
+  function getMatrix(view) {
+    const { right, up, back, eye, distance, aspect } = view;
+    const reach = 2 + Math.hypot(...camera.move);
+    const near = Math.max(distance / 200, distance - reach);
+    const far = distance + reach;
+    const a = 1 / (camera.lens * aspect);
+    const b = 1 / camera.lens;
+    const c = (far + near) / (near - far);
+    const d = (2 * far * near) / (near - far);
+    const m = [];
+    for (let axis = 0; axis < 3; axis++) {
+      m.push(a * right[axis], b * up[axis], c * back[axis], -back[axis]);
+    }
+    const z = -dot(back, eye);
+    m.push(-a * dot(right, eye), -b * dot(up, eye), c * z + d, -z);
+    return m;
+  }
+
+  function toScreen(matrix, [x, y, z]) {
+    const [a, b, , w] = [0, 1, 2, 3].map(
+      (n) => matrix[n] * x + matrix[4 + n] * y + matrix[8 + n] * z + matrix[12 + n],
+    );
+    return [((a / w + 1) / 2) * stage.clientWidth, ((1 - b / w) / 2) * stage.clientHeight];
+  }
+
+  function moved() {
+    trip = null;
+    if (viewName) {
+      viewName = "";
+      showView();
+      writeAddress();
+    }
+    draw();
+  }
+
+  function turn(x, y) {
+    camera.turn -= x;
+    camera.tilt = Math.max(0, Math.min(Math.PI / 2, camera.tilt + y));
+    moved();
+  }
+
+  function shift(x, y) {
+    const { right, up, distance } = getCamera();
+    const scale = (2 * camera.lens * distance) / Math.max(1, stage.clientHeight);
+    camera.move = camera.move.map((value, axis) =>
+      Math.max(-1.2, Math.min(1.2, value + (up[axis] * y - right[axis] * x) * scale)),
+    );
+    draw();
+  }
+
+  function zoom(factor) {
+    camera.zoom = Math.max(0.3, Math.min(12, camera.zoom * factor));
+    draw();
+  }
+
+  function goTo(name, isSlow) {
+    const [turnTo, tiltTo, lens] = VIEWS[name];
+    // The shortest way around.
+    const around = Math.round((camera.turn - turnTo) / (2 * Math.PI)) * 2 * Math.PI;
+    const end = { turn: turnTo + around, tilt: tiltTo, lens, zoom: 1, move: [0, 0, 0] };
+    viewName = name;
+    if (isSlow && !reduced.matches) {
+      trip = { start: { ...camera }, end, time: performance.now() };
+    } else {
+      trip = null;
+      Object.assign(camera, end);
+    }
+  }
+
+  function followTrip(now) {
+    const part = Math.max(0, Math.min(1, (now - trip.time) / 260));
+    const soft = 1 - (1 - part) ** 3;
+    const mix = (a, b) => a + (b - a) * soft;
+    const { start, end } = trip;
+    camera.turn = mix(start.turn, end.turn);
+    camera.tilt = mix(start.tilt, end.tilt);
+    camera.lens = mix(start.lens, end.lens);
+    camera.zoom = mix(start.zoom, end.zoom);
+    camera.move = start.move.map((value, axis) => mix(value, end.move[axis]));
+    if (part === 1) trip = null;
+  }
+
+  // The drawing
+
+  const VERTEX = `#version 300 es
+    in vec3 place; in vec3 side; in vec4 color; in vec4 face; in float mark;
+    uniform mat4 matrix;
+    out vec4 paint; out vec4 spot; flat out float strong;
+    void main() {
+      gl_Position = matrix * vec4(place, 1.0);
+      float light = 0.8 + 0.2 * side.y + 0.08 * abs(side.z);
+      paint = vec4(color.rgb * light, color.a);
+      spot = face;
+      strong = mark;
+    }`;
+  // The edges are painted on each side of a box, always with the same width on the screen.
+  const FRAGMENT = `#version 300 es
+    precision highp float;
+    in vec4 paint; in vec4 spot; flat in float strong;
+    uniform vec3 edge; uniform vec3 accent;
+    out vec4 result;
+    void main() {
+      vec2 pixel = max(fwidth(spot.xy), vec2(1e-9));
+      vec2 gap = min(spot.xy, spot.zw - spot.xy) / pixel;
+      vec2 length = spot.zw / pixel;
+      float width = min(strong > 0.5 ? 3.5 : 1.3, 0.16 * min(length.x, length.y));
+      float line = 1.0 - smoothstep(width - 0.6, width + 0.6, min(gap.x, gap.y));
+      vec3 ink = strong > 0.5 ? accent : mix(paint.rgb, edge, 0.8);
+      float cover = mix(paint.a, max(paint.a, strong > 0.5 ? 1.0 : 0.42), line);
+      result = vec4(mix(paint.rgb, ink, line) * cover, cover);
+    }`;
+  const VERTEX_LINE = `#version 300 es
+    in vec3 place; uniform mat4 matrix;
+    void main() { gl_Position = matrix * vec4(place, 1.0); }`;
+  const FRAGMENT_LINE = `#version 300 es
+    precision mediump float; uniform vec4 color; out vec4 result;
+    void main() { result = vec4(color.rgb * color.a, color.a); }`;
+
+  let gl = null;
+  let boxProgram = null;
+  let lineProgram = null;
+  let solid = null;
+  let clear = null;
+  let frame = null;
+  let needsBoxes = true;
+  let isWaiting = false;
+
+  function makeProgram(vertex, fragment, names) {
+    const program = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+    }
+    names.forEach((name, n) => gl.bindAttribLocation(program, n, name));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+      throw new Error(gl.getProgramInfoLog(program));
+    }
+    return program;
+  }
+
+  function startDrawing() {
+    boxProgram = makeProgram(VERTEX, FRAGMENT, ["place", "side", "color", "face", "mark"]);
+    lineProgram = makeProgram(VERTEX_LINE, FRAGMENT_LINE, ["place"]);
+    [solid, clear, frame] = [0, 0, 0].map(() => ({ buffer: gl.createBuffer(), size: 0 }));
+    needsBoxes = true;
+  }
+
+  /** Add the six sides of a box: 15 numbers for each corner of each triangle. */
+  function addBox(list, box, color, alpha, mark) {
+    const corners = [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]];
+    for (let axis = 0; axis < 3; axis++) {
+      const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+      const [lengthU, lengthV] = [box[u + 3] - box[u], box[v + 3] - box[v]];
+      for (const end of [0, 1]) {
+        for (const [i, j] of corners) {
+          const place = [];
+          place[axis] = box[axis + 3 * end];
+          place[u] = box[u + 3 * i];
+          place[v] = box[v + 3 * j];
+          const side = [0, 0, 0];
+          side[axis] = end ? 1 : -1;
+          list.push(...place, ...side, ...color, alpha);
+          list.push(i * lengthU, j * lengthV, lengthU, lengthV, mark);
+        }
+      }
+    }
+  }
+
+  function send(target, numbers, each) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, target.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(numbers), gl.DYNAMIC_DRAW);
+    target.size = numbers.length / each;
+  }
+
+  function sendBoxes() {
+    const [opaque, open] = [[], []];
+    const last = step < boxes.length && selected < 0 ? step - 1 : -1;
+    boxes.forEach((box, n) => {
+      if (!isShown(n)) return;
+      const color = getColor(bin.items[n][0]);
+      const stands = n === selected || n === last;
+      const isClear = !stands && (seeThrough || selected >= 0);
+      const mark = stands || n === hovered ? 1 : 0;
+      if (isClear) addBox(open, box, color, selected >= 0 ? 0.07 : 0.16, mark);
+      else addBox(opaque, box, color, 1, mark);
+    });
+    send(solid, opaque, 15);
+    send(clear, open, 15);
+
+    const [w, h, d] = room;
+    const out = 0.002; // so that it is not in the same place as the sides of the items
+    const under = -out;
+    const floor = [[0, 0], [w, 0], [w, d], [0, 0], [w, d], [0, d]];
+    const lines = floor.flatMap(([x, z]) => [x, under, z]);
+    for (let axis = 0; axis < 3; axis++) {
+      const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+      for (const [i, j] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+        for (const end of [0, 1]) {
+          const place = [];
+          place[axis] = end ? room[axis] + out : -out;
+          place[u] = i ? room[u] + out : -out;
+          place[v] = j ? room[v] + out : -out;
+          lines.push(...place);
+        }
+      }
+    }
+    send(frame, lines, 3);
+    needsBoxes = false;
+  }
+
+  function readColor(name) {
+    const text = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return [1, 3, 5].map((n) => parseInt(text.slice(n, n + 2), 16) / 255);
+  }
+
+  function useNumbers(sizes) {
+    const total = sizes.reduce((a, b) => a + b, 0);
+    let start = 0;
+    for (let n = 0; n < 5; n++) {
+      if (n >= sizes.length) {
+        gl.disableVertexAttribArray(n);
+        continue;
+      }
+      gl.enableVertexAttribArray(n);
+      gl.vertexAttribPointer(n, sizes[n], gl.FLOAT, false, total * 4, start * 4);
+      start += sizes[n];
+    }
+  }
+
+  function drawNow(now) {
+    isWaiting = false;
+    if (!bin) return;
+    if (trip) followTrip(now);
+    const matrix = getMatrix(getCamera());
+    if (gl && !gl.isContextLost()) {
+      const density = window.devicePixelRatio || 1;
+      const width = Math.max(1, Math.round(stage.clientWidth * density));
+      const height = Math.max(1, Math.round(stage.clientHeight * density));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      if (needsBoxes) sendBoxes();
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+      const paintLines = (mode, start, size, color, alpha) => {
+        gl.uniform4f(gl.getUniformLocation(lineProgram, "color"), ...color, alpha);
+        gl.drawArrays(mode, start, size);
+      };
+      gl.useProgram(lineProgram);
+      gl.uniformMatrix4fv(gl.getUniformLocation(lineProgram, "matrix"), false, matrix);
+      gl.bindBuffer(gl.ARRAY_BUFFER, frame.buffer);
+      useNumbers([3]);
+      paintLines(gl.TRIANGLES, 0, 6, readColor("--floor"), 1);
+      paintLines(gl.LINES, 6, 24, readColor("--frame"), 1);
+
+      gl.useProgram(boxProgram);
+      gl.uniformMatrix4fv(gl.getUniformLocation(boxProgram, "matrix"), false, matrix);
+      gl.uniform3f(gl.getUniformLocation(boxProgram, "edge"), ...readColor("--edge"));
+      gl.uniform3f(gl.getUniformLocation(boxProgram, "accent"), ...readColor("--mark"));
+      for (const group of [solid, clear]) {
+        // What is clear does not hide what is behind it.
+        gl.depthMask(group === solid);
+        gl.bindBuffer(gl.ARRAY_BUFFER, group.buffer);
+        useNumbers([3, 3, 4, 4, 1]);
+        gl.drawArrays(gl.TRIANGLES, 0, group.size);
+      }
+      placeLabels(matrix);
+    }
+    if (trip) draw();
+  }
+
+  function draw() {
+    if (isWaiting) return;
+    isWaiting = true;
+    requestAnimationFrame(drawNow);
+  }
+
+  const labels = ["width", "height", "depth", "corner"].map(() => {
+    const label = make("span");
+    get("labels").append(label);
+    return label;
+  });
+
+  /** Put the sizes next to the edges of the bin that are in front. */
+  function placeLabels(matrix) {
+    const { back, right } = getCamera();
+    const [w, h, d] = room;
+    const x = back[0] >= -1e-9 ? w : 0;
+    const z = back[2] >= -1e-9 ? d : 0;
+    const y = camera.tilt > 1.1 ? h : 0; // from above, the floor can be covered
+    // The height goes on the vertical edge that is most to the left.
+    const edges = [[0, 0], [w, 0], [0, d], [w, d]];
+    edges.sort((a, b) => a[0] * right[0] + a[1] * right[2] - b[0] * right[0] - b[1] * right[2]);
+    const places = [
+      [[w / 2, y, z], "width " + bin.size[0], Math.abs(right[0]) > 0.15],
+      [[edges[0][0], h / 2, edges[0][1]], "height " + bin.size[1], camera.tilt < 1.4],
+      [[x, y, d / 2], "depth " + bin.size[2], Math.abs(right[2]) > 0.15 || camera.tilt > 0.5],
+      [[0, 0, 0], "0", step === 0],
+    ];
+    const middle = toScreen(matrix, [w / 2, h / 2, d / 2]);
+    places.forEach(([place, text, isVisible], n) => {
+      const label = labels[n];
+      label.hidden = !isVisible;
+      if (!isVisible) return;
+      label.textContent = text;
+      const [left, top] = toScreen(matrix, place);
+      // A little out of the bin, to not cover it.
+      const [toX, toY] = [left - middle[0], top - middle[1]];
+      const far = Math.hypot(toX, toY) || 1;
+      const space = 16 + (Math.abs(toX) / far) * (label.offsetWidth / 2);
+      const keep = (at, half, most) => Math.max(half + 3, Math.min(most - half - 3, at));
+      const atX = keep(left + (toX / far) * space, label.offsetWidth / 2, stage.clientWidth);
+      const atY = keep(top + (toY / far) * space, label.offsetHeight / 2, stage.clientHeight);
+      label.style.transform =
+        "translate(" + atX.toFixed(1) + "px," + atY.toFixed(1) + "px) translate(-50%,-50%)";
+    });
+  }
+
+  /** Return the item that is under a point of the view, or -1. */
+  function findItem(event) {
+    const area = canvas.getBoundingClientRect();
+    const across = ((event.clientX - area.left) / area.width) * 2 - 1;
+    const upwards = 1 - ((event.clientY - area.top) / area.height) * 2;
+    const { right, up, back, eye, aspect } = getCamera();
+    const way = [0, 1, 2].map(
+      (axis) =>
+        right[axis] * across * camera.lens * aspect + up[axis] * upwards * camera.lens - back[axis],
+    );
+    let found = -1;
+    let nearest = Infinity;
+    boxes.forEach((box, n) => {
+      if (!isShown(n)) return;
+      let [enter, leave] = [0, Infinity];
+      for (let axis = 0; axis < 3; axis++) {
+        const a = (box[axis] - eye[axis]) / way[axis];
+        const b = (box[axis + 3] - eye[axis]) / way[axis];
+        if (way[axis] === 0) {
+          if (eye[axis] < box[axis] || eye[axis] > box[axis + 3]) return;
+          continue;
+        }
+        enter = Math.max(enter, Math.min(a, b));
+        leave = Math.min(leave, Math.max(a, b));
+      }
+      if (enter < leave && enter < nearest) {
+        nearest = enter;
+        found = n;
+      }
+    });
+    return found;
+  }
+
+  // What the user does
+
+  function hover(number, event) {
+    const tip = get("tip");
+    tip.hidden = number < 0;
+    if (number >= 0) {
+      tip.textContent = data.kinds[bin.items[number][0]].name;
+      const area = stage.getBoundingClientRect();
+      const left = Math.min(event.clientX - area.left + 14, area.width - tip.offsetWidth - 4);
+      const top = Math.min(event.clientY - area.top + 14, area.height - tip.offsetHeight - 4);
+      tip.style.transform = "translate(" + Math.max(0, left) + "px," + Math.max(0, top) + "px)";
+    }
+    if (number !== hovered) {
+      hovered = number;
+      needsBoxes = true;
+      draw();
+    }
+  }
+
+  function listen() {
+    const fingers = new Map();
+    let travelled = 0;
+
+    canvas.addEventListener("pointerdown", (event) => {
+      if (!fingers.size) travelled = 0;
+      fingers.set(event.pointerId, [event.clientX, event.clientY]);
+      if (fingers.size > 1) travelled = Infinity; // two fingers never select
+      canvas.setPointerCapture(event.pointerId);
+      hover(-1);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      const before = fingers.get(event.pointerId);
+      if (!before) {
+        if (event.pointerType === "mouse") hover(findItem(event), event);
+        return;
+      }
+      const [x, y] = [event.clientX - before[0], event.clientY - before[1]];
+      if (fingers.size === 1) {
+        travelled += Math.hypot(x, y);
+        if (travelled < 5) return; // a click is never perfectly still
+        if (event.shiftKey || event.buttons & 2) shift(x, y);
+        else turn(x * 0.008, y * 0.008);
+      } else if (fingers.size === 2) {
+        const [other] = [...fingers].filter(([id]) => id !== event.pointerId).map(([, at]) => at);
+        const from = Math.hypot(before[0] - other[0], before[1] - other[1]);
+        const to = Math.hypot(event.clientX - other[0], event.clientY - other[1]);
+        if (from > 0 && to > 0) zoom(from / to);
+        shift(x / 2, y / 2);
+      }
+      fingers.set(event.pointerId, [event.clientX, event.clientY]);
+    });
+    canvas.addEventListener("pointerup", (event) => {
+      const isClick = fingers.delete(event.pointerId) && travelled < 5 && event.button === 0;
+      if (!isClick) return;
+      const number = findItem(event);
+      select(number === selected ? -1 : number);
+      changed();
+    });
+    canvas.addEventListener("pointercancel", (event) => fingers.delete(event.pointerId));
+    canvas.addEventListener("pointerleave", () => hover(-1));
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+    canvas.addEventListener("dblclick", () => {
+      goTo("3d", true);
+      changed();
+    });
+    canvas.addEventListener(
+      "wheel",
+      (event) => {
+        event.preventDefault();
+        const lines = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+        zoom(Math.exp(Math.max(-240, Math.min(240, event.deltaY * lines)) * 0.0015));
+      },
+      { passive: false },
+    );
+
+    canvas.addEventListener("keydown", (event) => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      const arrows = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      const arrow = arrows[event.key];
+      const view = { 0: "3d", 1: "3d", 2: "front", 3: "side", 4: "top" }[event.key];
+      if (arrow && event.shiftKey) shift(arrow[0] * 30, arrow[1] * 30);
+      else if (arrow) turn(arrow[0] * 0.12, arrow[1] * 0.12);
+      else if (event.key === "+" || event.key === "=") zoom(1 / 1.2);
+      else if (event.key === "-") zoom(1.2);
+      else if (view) {
+        goTo(view, true);
+        changed();
+      } else return;
+      event.preventDefault();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || selected < 0) return;
+      select(-1);
+      changed();
+    });
+
+    for (const button of get("views").children) {
+      button.addEventListener("click", () => {
+        goTo(button.dataset.view, true);
+        changed();
+      });
+    }
+    get("reset").addEventListener("click", () => {
+      goTo("3d", true);
+      changed();
+    });
+    get("zoom-in").addEventListener("click", () => zoom(1 / 1.25));
+    get("zoom-out").addEventListener("click", () => zoom(1.25));
+    get("step").addEventListener("input", (event) => setStep(Number(event.target.value)));
+    get("less").addEventListener("click", () => setStep(step - 1));
+    get("more").addEventListener("click", () => setStep(step + 1));
+    get("search").addEventListener("input", filterItems);
+    get("through").addEventListener("change", (event) => {
+      seeThrough = event.target.checked;
+      changed();
+    });
+    get("clear").addEventListener("click", () => {
+      const row = rows[selected];
+      select(-1);
+      changed();
+      row.focus(); // the button that had the focus is gone
+    });
+
+    window.addEventListener("hashchange", readAddress);
+    new ResizeObserver(draw).observe(stage);
+    window.addEventListener("resize", draw);
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+    canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
+    canvas.addEventListener("webglcontextrestored", () => {
+      startDrawing();
+      draw();
+    });
+  }
+
+  if (!fillPage()) return;
+  gl = canvas.getContext("webgl2", { antialias: true, premultipliedAlpha: true });
+  if (gl) {
+    startDrawing();
+  } else {
+    get("no-view").hidden = false;
+    for (const id of ["view", "labels", "views", "zoom", "help"]) get(id).hidden = true;
+  }
+  listen();
+  readAddress();
+})();

@@ -1,0 +1,570 @@
+"""The web page of a result: its data, and what it does in a real browser."""
+
+import html
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+from decimal import Decimal
+from time import perf_counter
+
+import pytest
+from browser import CHROME, Browser
+from matplotlib import image
+
+from py3dbp import (
+    Bin,
+    Goal,
+    Item,
+    PackedBin,
+    PackingResult,
+    Placement,
+    Rotation,
+    pack,
+)
+
+FIXED = [Rotation.WHD]
+
+
+def put(item, x, y, z):
+    return Placement(item, (Decimal(x), Decimal(y), Decimal(z)), Rotation.WHD)
+
+
+def make_result(bins, unplaced=()):
+    items = [placement.item for packed in bins for placement in packed.placements]
+    return PackingResult(
+        items=(*items, *unplaced),
+        given_bins=tuple(packed.bin for packed in bins),
+        bins=tuple(bins),
+        unplaced=tuple(unplaced),
+        goal=Goal.FEWEST_BINS,
+        min_support=Decimal(0),
+        cost_bound=Decimal(1),
+        volume_bound=Decimal(1000),
+    )
+
+
+def read_data(page):
+    (text,) = re.findall(
+        r'<script type="application/json" id="data">(.*?)</script>', page, re.DOTALL
+    )
+    return json.loads(text)
+
+
+# One cube on another, at the back on the left, and a tower in front of both.
+LOW = Item("low", 4, 4, 4, 2, rotations=FIXED)
+HIGH = Item("high", 4, 4, 4, 1, rotations=FIXED)
+FRONT = Item("front", 4, 8, 4, 3, rotations=FIXED)
+SCENE = PackedBin(
+    Bin("crate", 10, 10, 10, 20),
+    (put(HIGH, 0, 4, 0), put(FRONT, 0, 0, 4), put(LOW, 0, 0, 0)),
+)
+OTHER = PackedBin(Bin("bag", 5, 5, 5), (put(LOW, 0, 0, 0),))
+
+
+# The text of the page
+
+
+def test_the_page_is_complete_ascii_and_always_the_same():
+    items = [Item("Caja ñandú 箱", 1, 2, 3)] * 3
+    page = pack(items, [Bin("caja", 4, 4, 4)]).to_html()
+
+    assert page.startswith("<!DOCTYPE html>")
+    assert page.rstrip().endswith("</html>")
+    assert "{{" not in page
+    assert page.isascii()
+    assert page == pack(items, [Bin("caja", 4, 4, 4)]).to_html()
+    assert read_data(page)["kinds"][0]["name"] == "Caja ñandú 箱"
+
+
+def test_the_page_loads_nothing():
+    page = SCENE.to_html()
+    assert "default-src 'none'" in page
+    for text in ("http:", "https:", "src=", "@import", "url(", "fetch(", "import("):
+        assert text not in page
+
+
+@pytest.mark.parametrize(
+    "name", ["</script><script>alert(1)</script>", "<!--<script>", "{{DATA}}", "&lt;"]
+)
+def test_a_name_is_only_text(name):
+    packed = PackedBin(Bin(name, 2, 2, 2), (put(Item(name, 1, 1, 1), 0, 0, 0),))
+    page = packed.to_html()
+    data = read_data(page)
+
+    assert data["title"] == data["bins"][0]["name"] == data["kinds"][0]["name"] == name
+    assert f"<title>{html.escape(name)}</title>" in page
+    assert page.count("<script") == SCENE.to_html().count("<script")
+
+
+def test_the_numbers_are_exact():
+    item = Item("a", "0.1", "12345678901234567890.5", "2.50", "1e-20", rotations=FIXED)
+    size = Bin("b", 1, "1e30", 3, "7.0", cost="2.10")
+    data = read_data(PackedBin(size, (put(item, "0.30", 0, 0),)).to_html())
+
+    assert data["summary"] is None
+    assert data["kinds"][0]["weight"] == "0.00000000000000000001"
+    (packed,) = data["bins"]
+    assert packed["size"] == ["1", "1" + "0" * 30, "3"]
+    assert (packed["maxWeight"], packed["cost"]) == ("7", "2.1")
+    assert packed["items"] == [
+        [0, ["0.3", "0", "0"], ["0.1", "12345678901234567890.5", "2.5"], "WHD"]
+    ]
+
+
+def test_the_data_of_a_result():
+    left = Item("left", 9, 9, 9)
+    data = read_data(make_result([SCENE, OTHER], [left, LOW, left]).to_html())
+
+    assert data["summary"] == {"cost": "2", "costBound": "1", "isOptimal": False}
+    # The same kind in two bins is one kind, so it has one color.
+    assert [kind["name"] for kind in data["kinds"]] == ["high", "front", "low"]
+    assert data["bins"][1]["items"][0][0] == 2
+    assert data["bins"][1]["maxWeight"] is None
+    assert [(one["name"], one["count"]) for one in data["unplaced"]] == [
+        ("left", 2),
+        ("low", 1),
+    ]
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_an_item_comes_after_the_ones_below_it(seed):
+    rng = random.Random(seed)
+    items = [Item(str(n), *(rng.randint(1, 5) for _ in range(3))) for n in range(30)]
+    result = pack(items, [Bin("box", 8, 8, 8)] * 9, min_support=0.6)
+
+    for packed in read_data(result.to_html())["bins"]:
+        boxes = [
+            [*map(int, position), *map(int, size)]
+            for _, position, size, _ in packed["items"]
+        ]
+        for n, (x, y, z, width, _, depth) in enumerate(boxes):
+            for x2, y2, z2, width2, height2, depth2 in boxes[n + 1 :]:
+                overlaps = x < x2 + width2 and x2 < x + width
+                overlaps = overlaps and z < z2 + depth2 and z2 < z + depth
+                assert not overlaps or y2 + height2 > y
+
+
+def test_a_page_with_many_items_is_small_and_fast():
+    placements = tuple(
+        put(Item(f"item {n}", 1, 1, 1, 1), n % 10, n // 100, n // 10 % 10)
+        for n in range(1000)
+    )
+    packed = PackedBin(Bin("box", 10, 10, 10), placements)
+    start = perf_counter()
+    page = packed.to_html()
+
+    assert perf_counter() - start < 1  # about 0.01 s
+    assert len(page) < 1_000_000
+
+
+def test_the_page_does_not_need_matplotlib():
+    code = (
+        "import sys; sys.modules['matplotlib'] = None\n"
+        "from py3dbp import *\n"
+        "print(len(pack([Item('a', 1, 1, 1)], [Bin('b', 1, 1, 1)]).to_html()))"
+    )
+    answer = subprocess.run([sys.executable, "-c", code], capture_output=True)
+    assert answer.returncode == 0, answer.stderr
+    assert int(answer.stdout) > 1000
+
+
+# In the browser. CI always has Chrome, so there these tests always run.
+
+needs_chrome = pytest.mark.skipif(
+    CHROME is None and not os.environ.get("CI"), reason="needs Chrome"
+)
+
+
+@pytest.fixture(scope="module")
+def browser():
+    browser = Browser()
+    yield browser
+    browser.close()
+
+
+def take_photo(browser, tmp_path):
+    browser.photo(tmp_path / "photo.png")
+    return image.imread(tmp_path / "photo.png")[:, :, :3]
+
+
+def get_middle(browser):
+    """Return the middle of the 3D view, which is the middle of the bin."""
+    return browser.run(
+        "(() => { const r = document.querySelector('#view').getBoundingClientRect();"
+        "return [r.x + r.width / 2, r.y + r.height / 2]; })()"
+    )
+
+
+def get_colors(browser):
+    """Return the color of each kind, by its name."""
+    colors = browser.run(
+        "Object.fromEntries([...document.querySelectorAll('#kind-list label')].map(e =>"
+        "[e.children[2].textContent, getComputedStyle(e.children[1]).backgroundColor]))"
+    )
+    return {
+        name: [int(value) / 255 for value in re.findall(r"\d+", color)]
+        for name, color in colors.items()
+    }
+
+
+def find_name(photo, colors, x, y):
+    """Return the kind that has the color of a point, or None. The light changes it."""
+    found = photo[round(y), round(x)]
+    for name, color in colors.items():
+        part = max(found) / max(color)
+        near = (abs(a - b * part) for a, b in zip(found, color, strict=True))
+        if 0.7 < part < 1.15 and max(near) < 0.03:
+            return name
+    return None
+
+
+def get_place(browser, x, y):
+    """Return where a point is in the front view, from 0 to 1 of the bin."""
+    middle_x, middle_y = get_middle(browser)
+    # The bin takes a part of the height of the view, with a margin around it.
+    size = 1 / 1.38 * browser.run("document.querySelector('#view').clientHeight")
+    return middle_x + (x - 0.5) * size, middle_y - (y - 0.5) * size
+
+
+def is_nothing_selected(browser):
+    return browser.run("document.querySelector('#selected').hidden")
+
+
+def hide_the_tower(browser):
+    browser.run("document.querySelectorAll('#kind-list input')[1].click()")
+    browser.wait()
+
+
+@pytest.fixture
+def front(browser):
+    """The scene from the front."""
+    browser.open(SCENE.to_html(), "#view=front")
+    return browser
+
+
+@needs_chrome
+def test_the_texts_of_the_page(browser):
+    result = make_result([SCENE, OTHER], [Item("left", 9, 9, 9)] * 2)
+    browser.open(result.to_html())
+
+    assert browser.text("#summary").splitlines() == [
+        "2 bins used",
+        "Cost 2 (no packing costs less than 1)",
+        "2 items without a place",
+        "Not proved: a better packing may exist",
+    ]
+    assert browser.text("#bin-list").splitlines() == [
+        "1. crate",
+        "25.6% full",
+        "3 items",
+        "2. bag",
+        "51.2% full",
+        "1 item",
+    ]
+    assert browser.text("#bin-data") == (
+        "10 × 10 × 10 · 25.6% full · 3 items · weight 6 of 20"
+    )
+    assert browser.text("#unplaced-list") == "2 × left 9 × 9 × 9"
+    assert browser.text("#item-list").splitlines()[:3] == [
+        "1. low",
+        "at 0, 0, 0",
+        "size 4 × 4 × 4, weight 2",
+    ]
+
+    browser.press("#bin-list li:nth-child(2) button")
+    assert browser.text("#bin-title") == "bag"
+    assert browser.text("#bin-data").endswith("weight 2")
+    assert browser.run("location.hash") == "#bin=2"
+
+
+@needs_chrome
+def test_a_proved_result_and_one_without_bins(browser):
+    browser.open(pack([Item("a", 1, 1, 1)], [Bin("b", 1, 1, 1)]).to_html())
+    assert browser.text("#summary").splitlines() == [
+        "1 bin used",
+        "Cost 1",
+        "All the items have a place",
+        "Proved: no other packing is better",
+    ]
+    assert browser.run("document.querySelector('#bins').hidden")
+
+    browser.open(pack([Item("a", 5, 1, 1)], [Bin("b", 1, 1, 1)]).to_html())
+    assert "No bin was used." in browser.text("main")
+    assert "1 item without a place" in browser.text("#summary")
+    assert "1 × a" in browser.text("main")
+
+
+@needs_chrome
+def test_names_in_the_browser(browser):
+    name = "</script><script>document.title = 'broken'</script><b>Caja ñandú 箱</b>"
+    packed = PackedBin(Bin("b", 2, 2, 2), (put(Item(name, 1, 1, 1), 0, 0, 0),))
+    browser.open(packed.to_html(), "#item=1")
+
+    assert browser.run("document.title") == "b"
+    assert browser.text("#selected-title") == f"1. {name}"
+
+
+@needs_chrome
+def test_each_item_is_drawn_in_its_place(front, tmp_path):
+    photo, colors = take_photo(front, tmp_path), get_colors(front)
+    assert list(colors) == ["low", "front", "high"]
+
+    # From the front, the tower hides the two cubes.
+    assert find_name(photo, colors, *get_place(front, 0.2, 0.2)) == "front"
+    assert find_name(photo, colors, *get_place(front, 0.2, 0.6)) == "front"
+    assert find_name(photo, colors, *get_place(front, 0.7, 0.3)) is None
+
+    hide_the_tower(front)
+    photo = take_photo(front, tmp_path)
+    assert find_name(photo, colors, *get_place(front, 0.2, 0.2)) == "low"
+    assert find_name(photo, colors, *get_place(front, 0.2, 0.6)) == "high"
+
+
+@needs_chrome
+def test_the_views(browser, tmp_path):
+    seen = {}
+    for view in ("front", "side", "top"):
+        browser.open(SCENE.to_html(), f"#view={view}")
+        photo, colors = take_photo(browser, tmp_path), get_colors(browser)
+        # Below on the left and on the right, and above on the left and on the right.
+        seen[view] = [
+            find_name(photo, colors, *get_place(browser, x, y))
+            for x, y in ((0.3, 0.3), (0.75, 0.3), (0.3, 0.65), (0.75, 0.65))
+        ]
+        pressed = "document.querySelector('#views [aria-pressed=true]').dataset.view"
+        assert browser.run(pressed) == view
+
+    # From the side, the front of the bin is on the left. From the top, it is below.
+    assert seen["front"] == ["front", None, "front", None]
+    assert seen["side"] == ["front", "low", "front", "high"]
+    assert seen["top"] == ["front", None, "high", None]
+
+
+@needs_chrome
+def test_a_bin_of_any_size_looks_the_same(browser, tmp_path):
+    photos = []
+    for scale in map(Decimal, ("1", "0.001", "1000000", "1e90")):
+        item = Item("a", 4 * scale, 5 * scale, 6 * scale, rotations=FIXED)
+        size = Bin("b", *[10 * scale] * 3)
+        browser.open(PackedBin(size, (put(item, 2 * scale, 0, 0),)).to_html())
+        # Only the texts are different, and they can change the size of the view.
+        for part in ("#labels", ".bin-head"):
+            browser.run(f"document.querySelector('{part}').hidden = true")
+        browser.wait()
+        x, y = map(round, get_middle(browser))
+        photo = take_photo(browser, tmp_path)
+        photos.append(photo[y - 100 : y + 100, x - 200 : x + 200])
+    assert all(abs(photo - photos[0]).max() < 0.05 for photo in photos)
+
+
+@needs_chrome
+def test_the_camera_moves_and_has_limits(browser, tmp_path):
+    browser.open(SCENE.to_html())
+    x, y = get_middle(browser)
+
+    def look():
+        browser.mouse("mouseMoved", 5, 5)  # so that the mouse is over no item
+        browser.wait()
+        photo = take_photo(browser, tmp_path)
+        return photo[round(y) - 90 : round(y) + 90, round(x) - 150 : round(x) + 150]
+
+    def is_same(one, other):
+        return abs(one - other).max() < 0.05
+
+    first = look()
+    browser.drag((x, y), (x + 60, y + 30), (x + 90, y + 40))
+    assert not is_same(look(), first)
+    assert is_nothing_selected(browser)
+    assert not browser.run("!!document.querySelector('#views [aria-pressed=true]')")
+
+    # It cannot go under the floor or past the top.
+    for way in (-900, 900):
+        browser.drag((x, y), (x, y + way))
+        there = look()
+        browser.drag((x, y), (x, y + way))
+        assert is_same(look(), there)
+
+    for way in (-3000, 3000):
+        for _ in range(12):
+            browser.mouse("mouseWheel", x, y, deltaX=0, deltaY=way)
+        there = look()
+        browser.mouse("mouseWheel", x, y, deltaX=0, deltaY=way)
+        assert is_same(look(), there)
+        assert there.std() > 0.005  # there is something to see
+
+    for start_again in (
+        lambda: browser.press("#reset"),
+        lambda: browser.type("0"),
+    ):
+        browser.run("document.querySelector('#view').focus()")
+        for name in ("ArrowLeft", "ArrowUp", "+", "+"):
+            before = look()
+            browser.type(name)
+            assert not is_same(look(), before)
+        before = look()
+        browser.drag((x, y), (x + 50, y + 50), modifiers=8)  # Shift
+        assert not is_same(look(), before)
+        browser.run("document.querySelector('#view').focus()")
+        start_again()
+        assert is_same(look(), first)
+
+
+@needs_chrome
+def test_two_fingers_zoom_and_do_not_select(browser, tmp_path):
+    browser.open(SCENE.to_html(), "#view=front")
+    x, y = get_middle(browser)
+    first = take_photo(browser, tmp_path)
+
+    def touch(kind, *points):
+        points = [{"x": a, "y": b, "id": n} for n, (a, b) in enumerate(points)]
+        browser.call("Input.dispatchTouchEvent", type=kind, touchPoints=points)
+
+    touch("touchStart", (x - 40, y), (x + 40, y))
+    touch("touchMove", (x - 120, y), (x + 120, y))
+    touch("touchEnd")
+    browser.wait()
+
+    assert abs(take_photo(browser, tmp_path) - first).max() > 0.2
+    assert is_nothing_selected(browser)
+
+
+@needs_chrome
+def test_a_click_selects_what_is_visible(front):
+    place = get_place(front, 0.2, 0.2)
+    front.click(*place)
+    assert front.text("#tip") == "front"
+    assert front.text("#selected-title") == "2. front"
+    data = "[...document.querySelectorAll('#selected-data > *')].map(e => e.innerText)"
+    assert front.run(data) == [
+        *("From the left", "0"),
+        *("From the floor", "0"),
+        *("From the back", "4"),
+        *("Size", "4 wide × 8 high × 4 deep"),
+        *("Rotation", "WHD"),
+        *("Weight", "3"),
+    ]
+    assert front.text("#item-list [aria-current=true] b") == "2. front"
+    assert front.run("location.hash") == "#view=front&item=2"
+
+    front.type("Escape")
+    assert is_nothing_selected(front)
+
+    hide_the_tower(front)
+    front.click(*place)
+    assert front.text("#selected-title") == "1. low"
+    front.click(*get_place(front, 0.8, 0.8))  # there is nothing there
+    assert is_nothing_selected(front)
+
+
+@needs_chrome
+def test_what_is_selected_is_visible_behind_other_items(front, tmp_path):
+    front.press("#item-list li:nth-child(1) button")
+    assert front.text("#selected-title") == "1. low"
+
+    x, y = get_place(front, 0.2, 0.25)
+    found = take_photo(front, tmp_path)[round(y), round(x)]
+    colors = get_colors(front)
+
+    def get_distance(name):
+        return sum(abs(a - b) for a, b in zip(found, colors[name], strict=True))
+
+    assert get_distance("low") < get_distance("front") / 2
+
+
+@needs_chrome
+def test_see_through(front, tmp_path):
+    place = get_place(front, 0.2, 0.25)
+    front.run("document.querySelector('#through').click()")
+    front.wait()
+    photo, colors = take_photo(front, tmp_path), get_colors(front)
+    assert find_name(photo, colors, *place) is None
+
+
+@needs_chrome
+def test_step_by_step(front, tmp_path):
+    assert front.text("#step-text") == "3 of 3 items"
+    front.press("#less")
+    front.press("#less")
+    assert front.text("#step-text") == "1 of 3 items"
+    assert front.run("location.hash") == "#view=front&step=1"
+    photo, colors = take_photo(front, tmp_path), get_colors(front)
+    assert find_name(photo, colors, *get_place(front, 0.2, 0.2)) == "low"
+    assert find_name(photo, colors, *get_place(front, 0.2, 0.65)) is None
+
+    # What is selected in the list is always shown.
+    front.press("#item-list li:nth-child(2) button")
+    assert front.text("#step-text") == "2 of 3 items"
+    front.press("#less")
+    assert is_nothing_selected(front)
+    front.press("#less")
+    assert front.run("document.querySelector('#less').disabled")
+
+
+@needs_chrome
+def test_another_bin_starts_with_everything_visible(browser):
+    browser.open(make_result([SCENE, OTHER]).to_html(), "#step=2&item=1")
+    hide_the_tower(browser)
+    browser.press("#bin-list li:nth-child(2) button")
+    assert is_nothing_selected(browser)
+    browser.press("#bin-list li:nth-child(1) button")
+    assert browser.text("#step-text") == "3 of 3 items"
+    boxes = "[...document.querySelectorAll('#kind-list input')].map(e => e.checked)"
+    assert browser.run(boxes) == [True] * 3
+
+
+@needs_chrome
+def test_the_search(browser):
+    browser.open(make_result([SCENE, OTHER]).to_html())
+
+    def search(text):
+        browser.run(
+            "(() => { const e = document.querySelector('#search');"
+            f"e.value = {json.dumps(text)}; e.dispatchEvent(new Event('input')); }})()"
+        )
+        return browser.text("#item-list").splitlines()[::3]
+
+    assert search("LOW") == ["1. low"]
+    assert search("o") == ["1. low", "2. front"]
+    assert search("zzz") == []
+    assert browser.text("#no-items") == "No item has this name."
+    assert len(search("")) == 3
+    assert browser.run("document.querySelector('#no-items').hidden")
+
+
+@needs_chrome
+def test_the_address(browser):
+    page = make_result([SCENE, OTHER]).to_html()
+    browser.open(page, "#bin=2&item=1&view=top")
+    assert browser.text("#bin-title") == "bag"
+    assert browser.text("#selected-title") == "1. low"
+
+    for wrong in ("#bin=99&step=abc", "#bin=0&item=-1&view=toString", "#%", "#step=4"):
+        browser.open(page, wrong)
+        assert browser.text("#bin-title") == "crate"
+        assert browser.text("#step-text") == "3 of 3 items"
+        assert is_nothing_selected(browser)
+
+
+@needs_chrome
+def test_a_narrow_screen(browser):
+    name = "A very long name without any space:" + "x" * 80
+    packed = PackedBin(Bin(name, 2, 2, 2), (put(Item(name, 1, 1, 1), 0, 0, 0),))
+    page = make_result([packed, SCENE], [Item(name, 9, 9, 9)]).to_html()
+    browser.open(page, "#item=1", width=360, height=740, mobile=True)
+    assert browser.run("document.documentElement.scrollWidth") <= 360
+
+
+@needs_chrome
+def test_without_webgl_the_lists_still_work():
+    browser = Browser("--disable-3d-apis")
+    try:
+        browser.open(SCENE.to_html())
+        text = "This browser cannot show the 3D view. The list below has all the data."
+        assert browser.text("#no-view") == text
+        browser.press("#item-list li:nth-child(2) button")
+        assert browser.text("#selected-title") == "2. front"
+    finally:
+        browser.close()
