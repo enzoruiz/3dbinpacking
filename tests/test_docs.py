@@ -66,5 +66,5 @@ def test_the_order_of_the_readme_is_the_one_of_the_example():
 def test_the_pictures_of_the_readme_exist():
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     names = re.findall(r"!\[[^]]+\]\(\S+/master/(docs/[^)]+)\)", text)
-    assert len(names) == 4
+    assert len(names) == 5
     assert all((ROOT / name).exists() for name in names)
