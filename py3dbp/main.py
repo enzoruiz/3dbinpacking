@@ -2,7 +2,7 @@ from bisect import bisect_left
 from collections.abc import Iterable, Sequence
 from copy import copy
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from .auxiliary_methods import (
     FLOAT_NOISE,
@@ -17,6 +17,9 @@ from .auxiliary_methods import (
     to_decimal,
 )
 from .constants import Axis, RotationType
+
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
 
 DEFAULT_NUMBER_OF_DECIMALS = 3
 EXACT_NUMBER_OF_DECIMALS = 15
@@ -298,6 +301,12 @@ class Bin:
             "items": [item.to_dict() for item in self.items],
             "unfitted_items": [item._describe() for item in self.unfitted_items],
         }
+
+    def plot(self) -> "Figure":
+        """Draw the bin and its items in 3D. Needs `pip install "py3dbp[plot]"`."""
+        from .plotting import plot_bin
+
+        return plot_bin(self)
 
     def remove_item(self, item: Item) -> None:
         """Take an item out of the bin. The other items stay where they are."""
