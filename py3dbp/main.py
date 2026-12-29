@@ -177,46 +177,83 @@ class Item:
         }
 
 
+def get_height(item: Item) -> Any:
+    return item.position[Axis.HEIGHT]
+
+
 def get_top(item: Item) -> Any:
     return item.position[Axis.HEIGHT] + item.get_dimension()[Axis.HEIGHT]
 
 
-def get_weights_on_top(items: list[Item]) -> dict[int, Decimal]:
-    """Return the weight that each item holds, by its id.
+def get_state(items: list[Item]) -> list[Any]:
+    """Return everything that the weight on each item depends on."""
+    return [
+        (id(item), item.weight, *item.position, *item.get_dimension()) for item in items
+    ]
+
+
+class Stack:
+    """The weight that each item holds, by its id.
 
     An item passes its weight, and what it holds, to the items right below it. Each
     one gets a part in proportion to the area they share.
     """
-    weights = {id(item): Decimal(0) for item in items}
-    by_top = sorted(items, key=get_top)
-    tops = [get_top(item) for item in by_top]
 
-    # From top to bottom, so that each item already has everything it holds.
-    for item in sorted(items, key=lambda i: i.position[Axis.HEIGHT], reverse=True):
-        position, dimension = item.position, item.get_dimension()
-        if position[Axis.HEIGHT] == 0:
-            continue
+    def __init__(self, items: list[Item]) -> None:
+        self.state = get_state(items)
+        self.by_top = sorted(items, key=get_top)
+        self.tops = [get_top(item) for item in self.by_top]
+        self.weights = {id(item): Decimal(0) for item in items}
 
+        # From top to bottom, so that each item already has everything it holds.
+        for item in sorted(items, key=get_height, reverse=True):
+            weight = self.weights[id(item)] + to_decimal(item.weight)
+            for below, part in self._split(item, weight):
+                self.weights[id(below)] += part
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # The ids are only good for these items, so a copied or saved bin gets None.
+        return type(None), ()
+
+    def _split(self, item: Item, weight: Decimal) -> list[tuple[Item, Decimal]]:
+        height = get_height(item)
+        if height == 0:
+            return []
+
+        dimension = item.get_dimension()
         areas = []
-        height = position[Axis.HEIGHT]
         noise = abs(height) * FLOAT_NOISE
-        for n in range(bisect_left(tops, height - noise), len(tops)):
-            if not is_same_height(tops[n], height):
+        for n in range(bisect_left(self.tops, height - noise), len(self.tops)):
+            if not is_same_height(self.tops[n], height):
                 break
 
-            below = by_top[n]
+            below = self.by_top[n]
+            if get_height(below) >= height:
+                continue  # so thin that its top is at the same height as its base
+
             area = get_shared_base(
-                below.position, below.get_dimension(), position, dimension
+                below.position, below.get_dimension(), item.position, dimension
             )
-            areas.append((below, to_decimal(area)))
+            if area:
+                areas.append((below, to_decimal(area)))
 
         total_area = sum((area for _, area in areas), Decimal(0))
-        weight = weights[id(item)] + to_decimal(item.weight)
-        for below, area in areas:
-            if area:
-                weights[id(below)] += weight * area / total_area
+        return [(below, weight * area / total_area) for below, area in areas]
 
-    return weights
+    def get_weights_with(self, item: Item) -> dict[int, Decimal]:
+        """Return the weights that change if an item with nothing on top is added."""
+        added: dict[int, Decimal] = {}
+        pending = {id(item): (item, to_decimal(item.weight))}
+        while pending:
+            # The highest one first, so that it already has everything it holds.
+            highest = max(pending, key=lambda key: get_height(pending[key][0]))
+            current, weight = pending.pop(highest)
+            for below, part in self._split(current, weight):
+                _, previous = pending.get(id(below), (below, Decimal(0)))
+                pending[id(below)] = (below, previous + part)
+                added[id(below)] = added.get(id(below), Decimal(0)) + part
+
+        return {key: self.weights[key] + part for key, part in added.items()}
 
 
 def holds_too_much(item: Item, weight: Decimal) -> bool:
@@ -230,6 +267,9 @@ class Bin:
 
     # The supported part of its base that an item needs. Only pack() sets it.
     _min_support = Decimal(0)
+
+    # The last one used, to not add up all the weights for every position.
+    _stack: Stack | None = None
 
     def __init__(
         self,
@@ -443,19 +483,38 @@ class Bin:
                     if not (placed if is_above else item).stackable:
                         return False
 
-        limited = [i for i in everything if i.max_weight_on_top is not None]
-        if not limited:
+        if all(other.max_weight_on_top is None for other in everything):
             return True
 
-        weights = get_weights_on_top(everything)
-        too_heavy = [i for i in limited if holds_too_much(i, weights[id(i)])]
-        if not too_heavy:
-            return True
+        stack = self._get_stack()
+        top, dimension = get_top(item), item.get_dimension()
+        if any(
+            is_same_height(top, get_height(placed))
+            and get_shared_base(
+                placed.position, placed.get_dimension(), item.position, dimension
+            )
+            for placed in self.items
+        ):
+            weights = Stack(everything).weights
+        else:
+            weights = stack.get_weights_with(item)
 
         # A change made by hand can leave an item over its limit. That only matters
         # here if the new item makes it worse.
-        before = get_weights_on_top(self.items)
-        return all(weights[id(i)] <= before.get(id(i), 0) for i in too_heavy)
+        return not any(
+            other.max_weight_on_top is not None
+            and id(other) in weights
+            and holds_too_much(other, weights[id(other)])
+            and weights[id(other)] > stack.weights.get(id(other), 0)
+            for other in everything
+        )
+
+    def _get_stack(self) -> Stack:
+        # Most tries of pack() find the bin as it was, so they can share the stack.
+        if self._stack is None or self._stack.state != get_state(self.items):
+            self._stack = Stack(self.items)
+
+        return self._stack
 
     def _clear_packed_items(self) -> None:
         """Undo the previous pack(), keeping items placed directly with put_item()."""
@@ -678,6 +737,7 @@ class Packer:
                 self.pack_to_bin(bin, item)
         finally:
             del bin._min_support  # back to the default, for put_item()
+            bin._stack = None
             bin._packed_items = bin.items[already_in_bin:]
 
     def _distribute(
