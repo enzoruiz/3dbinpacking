@@ -6,15 +6,20 @@ after the boxes that go before it. The search starts with no pair decided and de
 only the pairs that overlap at the earliest positions. When none does, that is a
 packing. When a pair has no way left, there is none.
 
+What is already in the container is one more box, with only one rotation and one
+position, so the search never moves it.
+
 It never matters that the positions are whole numbers: the earliest ones are sums of
-sides, so if there is any packing there is one with whole positions.
+sides, counted from the wall or from a fixed box, so if there is any packing there is
+one with whole positions.
 """
 
 from collections.abc import Iterator, Sequence
 from math import prod
 from typing import NamedTuple
 
-from .bounds import LARGEST_SUM, add_up, get_largest_sum
+from .._spaces import Space
+from .bounds import LARGEST_SUM, add_up, get_free_volume, get_furthest_end
 from .budget import Budget
 from .problem import Size
 
@@ -31,7 +36,7 @@ ALL_WAYS = 0b111111
 class Node(NamedTuple):
     """One point of the search. The lists have a value for each axis and box.
 
-    Box b on axis a is at a * number of boxes + b.
+    Box b on axis a is at a * number of boxes + b. The fixed ones are the last boxes.
     """
 
     turns: list[tuple[Size, ...]]  # the rotations left for each box
@@ -67,9 +72,15 @@ def can_pack(
 
 
 def find_packings(
-    sizes: Sequence[tuple[Size, ...]], container: Size, budget: Budget
+    sizes: Sequence[tuple[Size, ...]],
+    container: Size,
+    budget: Budget,
+    fixed: Sequence[Space] = (),
 ) -> Iterator[list[Spot]]:
-    """Yield some packings, and at least one if there is any."""
+    """Yield some packings, and at least one if there is any.
+
+    The fixed regions are already taken, and they do not overlap.
+    """
     if not sizes:
         yield []
         return
@@ -79,22 +90,31 @@ def find_packings(
         range(len(sizes)), key=lambda n: (-prod(sizes[n][0]), sorted(sizes[n]))
     )
     boxes = [tuple(sorted(set(sizes[n]))) for n in order]
-    for spots in _Search(boxes, container, budget).run():
+    for spots in _Search(boxes, container, budget, fixed).run():
         yield [spot for _, spot in sorted(zip(order, spots, strict=True))]
 
 
 class _Search:
     def __init__(
-        self, boxes: list[tuple[Size, ...]], container: Size, budget: Budget
+        self,
+        boxes: list[tuple[Size, ...]],
+        container: Size,
+        budget: Budget,
+        fixed: Sequence[Space],
     ) -> None:
-        self.boxes = boxes
+        self.fixed = fixed
+        self.movable = len(boxes)
         self.container = container
         self.room: tuple[int, ...] = container  # the part that can be used
         self.budget = budget
-        self.count = len(boxes)
         self.volume = sum(prod(box[0]) for box in boxes)
-        self.twins = [n > 0 and boxes[n] == boxes[n - 1] for n in range(self.count)]
+        self.twins = [n > 0 and boxes[n] == boxes[n - 1] for n in range(self.movable)]
         self.is_first_alone = boxes.count(boxes[0]) == 1
+        self.boxes = [
+            *boxes,
+            *(((x2 - x1, y2 - y1, z2 - z1),) for x1, y1, z1, x2, y2, z2 in fixed),
+        ]
+        self.count = len(self.boxes)
 
     def run(self) -> Iterator[list[Spot]]:
         # A list instead of recursion, which would be too deep with many boxes.
@@ -136,12 +156,20 @@ class _Search:
             ends=[length for length in self.container for _ in turns],
             after=[()] * (3 * count),
             before=[()] * (3 * count),
-            pairs=[(i, j, ALL_WAYS) for j in range(count) for i in range(j)],
+            pairs=[
+                (i, j, ALL_WAYS)
+                for j in range(count)
+                for i in range(min(j, self.movable))
+            ],
         )
+        for box, region in enumerate(self.fixed, self.movable):
+            for axis in range(3):
+                node.starts[axis * count + box] = region[axis]
+                node.ends[axis * count + box] = region[axis + 3]
         if not self._shrink(node):
             return None
         self.room = tuple(node.ends[::count])
-        for box in range(count):
+        for box in range(self.movable):
             if len(node.turns[box]) == 1 and not self._break_symmetry(node, box):
                 return None
         return node
@@ -149,20 +177,24 @@ class _Search:
     def _shrink(self, node: Node) -> bool:
         """Take out the part of the container that the rotations left cannot use.
 
-        At the earliest positions a box ends at a sum of sides of different boxes, so
-        what is over the largest sum that fits can be left empty.
+        At the earliest positions a box ends at a sum of sides of different boxes,
+        counted from the wall or from a fixed one. So over the largest of those that
+        fits there are no boxes.
         """
         count = self.count
-        room = 1
+        turns = node.turns[: self.movable]
+        room = []
         for axis, length in enumerate(self.room):
             if length <= LARGEST_SUM:
-                choices = ({size[axis] for size in box} for box in node.turns)
-                length = get_largest_sum(add_up(choices, length), length)
-                for n in range(axis * count, axis * count + count):
+                sums = add_up(({size[axis] for size in box} for box in turns), length)
+                starts = {0, *(region[axis + 3] for region in self.fixed)}
+                length = get_furthest_end(sums, starts, length)
+                for n in range(axis * count, axis * count + self.movable):
                     if not self._lower_end(node, n, length):
                         return False
-            room *= length
-        return room >= self.volume
+            room.append(length)
+        width, height, depth = room
+        return get_free_volume((width, height, depth), self.fixed) >= self.volume
 
     # Deciding
 
@@ -223,12 +255,13 @@ class _Search:
         3. Mirror on y, and then on z, when the first box is in the second half. This
            changes no rotation and no x, so it keeps 1 and 2.
         So it is enough to look for packings where the first box is in the first half,
-        and equal boxes are in order.
+        and equal boxes are in order. A fixed box has no mirror image, so with any of
+        them only 2 is true.
         """
         count = self.count
         (size,) = node.turns[box]
 
-        if box == 0:
+        if box == 0 and not self.fixed:
             for axis in range(0 if self.is_first_alone else 1, 3):
                 # start + side / 2 <= length / 2, so end <= (length + side) / 2
                 end = (self.room[axis] + size[axis]) // 2
@@ -236,7 +269,7 @@ class _Search:
                     return False
 
         # The rotations are chosen from the first box to the last one.
-        if box + 1 < count and self.twins[box + 1]:
+        if box + 1 < self.movable and self.twins[box + 1]:
             later = tuple(turn for turn in node.turns[box + 1] if turn >= size)
             if not later or not self._turn(node, box + 1, later):
                 return False
@@ -266,7 +299,7 @@ class _Search:
         y, z = self.count, 2 * self.count
         return [
             (node.starts[n], node.starts[y + n], node.starts[z + n], *turns[0])
-            for n, turns in enumerate(node.turns)
+            for n, turns in enumerate(node.turns[: self.movable])
         ]
 
     # What follows from what is decided
