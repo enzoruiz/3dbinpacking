@@ -10,6 +10,7 @@ from ._numbers import add, from_fraction
 from ._spaces import Space as Region
 from ._spaces import cut
 from .models import Bin, Goal, Item, Placement, Size, Space, describe_item
+from .reasons import Reason, find_reasons
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -162,6 +163,11 @@ class PackingResult:
         """Tell if it is proved that no packing is better, in volume and in cost."""
         return self.placed_volume == self.volume_bound and self.cost == self.cost_bound
 
+    @property
+    def unplaced_reasons(self) -> dict[Item, Reason]:
+        """Tell why each item of unplaced has no place. Equal items are one."""
+        return find_reasons(self)
+
     def check(self) -> list[str]:
         """Check everything again, apart from the search. No problems, empty list."""
         from .checker import find_problems
@@ -184,6 +190,7 @@ class PackingResult:
 
     def to_dict(self) -> dict[str, Any]:
         """Describe the result with values that json accepts."""
+        reasons = self.unplaced_reasons
         return {
             "goal": self.goal.value,
             "min_support": float(self.min_support),
@@ -197,5 +204,8 @@ class PackingResult:
             "placed_volume": float(self.placed_volume),
             "volume_bound": float(self.volume_bound),
             "bins": [packed.to_dict() for packed in self.bins],
-            "unplaced": [describe_item(item) for item in self.unplaced],
+            "unplaced": [
+                {**describe_item(item), "reason": reasons[item].name}
+                for item in self.unplaced
+            ],
         }
