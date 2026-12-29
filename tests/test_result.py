@@ -188,6 +188,8 @@ def test_to_dict_gives_plain_values():
     assert described == {
         "goal": "fewest_bins",
         "min_support": 0.8,
+        "apart": [],
+        "together": [],
         "is_complete": False,
         "is_optimal": False,
         "bins_used": 1,
@@ -220,6 +222,8 @@ def test_to_dict_gives_plain_values():
                             "rotations": ["WHD", "HWD"],
                             "stackable": False,
                             "max_weight_on_top": None,
+                            "group": None,
+                            "only_in": None,
                         },
                         "position": [0.1, 0.0, 0.0],
                         "rotation": "HWD",
@@ -238,6 +242,8 @@ def test_to_dict_gives_plain_values():
                 "rotations": ["WHD"],
                 "stackable": True,
                 "max_weight_on_top": 1.5,
+                "group": None,
+                "only_in": None,
             }
         ],
     }

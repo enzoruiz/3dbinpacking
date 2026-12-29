@@ -50,6 +50,8 @@ class Item:
 
     With stackable=False nothing can be above it, not even with a gap.
     max_weight_on_top limits the weight it holds, counting the whole stack.
+    group is for the rules of pack() about items that go together or apart.
+    only_in has the names of the only bins where it can go.
     """
 
     name: str
@@ -60,6 +62,8 @@ class Item:
     rotations: tuple[Rotation, ...]
     stackable: bool
     max_weight_on_top: Decimal | None
+    group: str | None = field(default=None)
+    only_in: tuple[str, ...] | None = field(default=None)
 
     def __init__(
         self,
@@ -72,12 +76,21 @@ class Item:
         rotations: Iterable[Rotation] | Rotation = ALL_ROTATIONS,
         stackable: bool = True,
         max_weight_on_top: Number | None = None,
+        group: str | None = None,
+        only_in: Iterable[str] | str | None = None,
     ) -> None:
         allowed = (rotations,) if isinstance(rotations, Rotation) else tuple(rotations)
         if not allowed or not all(isinstance(r, Rotation) for r in allowed):
             raise ValueError(
                 f"{name}: rotations needs one or more Rotation values, got {allowed}"
             )
+
+        if only_in is not None:
+            only_in = read_texts(name, "only_in", only_in)
+            if not only_in:
+                raise ValueError(f"{name}: only_in needs one or more names")
+        if group is not None:
+            (group,) = read_texts(name, "group", (group,))
 
         limit = max_weight_on_top
         values = {
@@ -91,6 +104,8 @@ class Item:
             "max_weight_on_top": None
             if limit is None
             else not_negative(name, "max_weight_on_top", limit),
+            "group": group,
+            "only_in": only_in,
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
@@ -251,6 +266,15 @@ class Bin:
         return multiply(*self.size)
 
 
+def read_texts(owner: str, field: str, texts: Iterable[str]) -> tuple[str, ...]:
+    """Return the texts in a tuple. A single one is the same as a list of one."""
+    texts = (texts,) if isinstance(texts, str) else tuple(texts)
+    for text in texts:
+        if not isinstance(text, str):
+            raise TypeError(f"{owner}: {field} must be text, got {text!r}")
+    return texts
+
+
 def _read_three(owner: str, field: str, values: Iterable[Number]) -> Position:
     numbers = tuple(to_decimal(owner, field, value) for value in values)
     if len(numbers) != 3:
@@ -285,4 +309,6 @@ def describe_item(item: Item) -> dict[str, Any]:
         "rotations": [rotation.name for rotation in item.rotations],
         "stackable": item.stackable,
         "max_weight_on_top": None if limit is None else float(limit),
+        "group": item.group,
+        "only_in": None if item.only_in is None else list(item.only_in),
     }

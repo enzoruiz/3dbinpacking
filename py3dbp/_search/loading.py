@@ -6,7 +6,7 @@ from fractions import Fraction
 from typing import NamedTuple
 
 from .._spaces import Space, cut
-from .problem import Box, Load, Placed, Problem, Size
+from .problem import Box, Load, Placed, Problem, Size, accepts
 
 # The base of a placed box: its lowest corner (x, z), then the opposite one.
 Base = tuple[int, int, int, int]
@@ -45,11 +45,13 @@ class Loading:
     __slots__ = (
         "_boxes",
         "_physics",
+        "_problem",
+        "_refused",
         "_sites",
-        "_smallest",
         "blocks",
         "container",
         "size",
+        "smallest",
         "spaces",
         "used_volume",
         "_levels",
@@ -74,13 +76,26 @@ class Loading:
         self._levels = kind.levels
         self._weights_left = [level.max_weight for level in kind.levels]
         self.blocks: list[Block] = []
-        self._smallest = smallest
+        self.smallest = smallest
+        self._problem = problem
+        self._refused: set[int] = set()  # the groups that go apart from what is inside
         self._physics: Physics | None = None
         if problem.has_physics:
             physics = physics or Physics(problem, container)
             self._physics = physics.copy()
         self._boxes = problem.boxes
         self._sites: dict[Space, Site] = {}  # until the next block
+
+    def copy(self) -> "Loading":
+        new = copy(self)
+        new.spaces = self.spaces.copy()
+        new.blocks = self.blocks.copy()
+        new._refused = self._refused.copy()
+        new._weights_left = self._weights_left.copy()
+        new._sites = {}
+        if self._physics is not None:
+            new._physics = self._physics.copy()
+        return new
 
     def _find_level(self, y: int) -> int:
         n = len(self._levels) - 1
@@ -94,6 +109,13 @@ class Loading:
         if on_shelf is None or self.weight_left is None:
             return self.weight_left if on_shelf is None else on_shelf
         return min(on_shelf, self.weight_left)
+
+    def accepts(self, number: int) -> bool:
+        """Tell if the rules about groups accept a box now."""
+        box = self._boxes[number]
+        if box.group in self._refused:
+            return False
+        return accepts(self._problem.containers[self.container], box)
 
     def allows(self, block: Block) -> bool:
         """Tell if the physical rules accept a block, which has to be in a space."""
@@ -124,6 +146,9 @@ class Loading:
         on_shelf = self._weights_left[level]
         if on_shelf is not None:
             self._weights_left[level] = on_shelf - weight
+        group = self._boxes[box].group
+        if group is not None:
+            self._refused |= self._problem.rivals[group]
         if self._physics is not None:
             self._physics.place(block)
             self._sites.clear()
@@ -138,7 +163,7 @@ class Loading:
                 y + layers * height,
                 z + rows * depth,
             ),
-            self._smallest,
+            self.smallest,
         )
 
     def to_load(self) -> Load:

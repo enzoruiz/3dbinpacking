@@ -111,6 +111,8 @@ def solve(
     bins: Sequence[Bin],
     goal: Goal = Goal.FEWEST_BINS,
     min_support: Fraction = Fraction(0),
+    apart: Sequence[Sequence[str]] = (),
+    together: Sequence[str] = (),
 ) -> dict[int, int]:
     """Return the lowest cost for each volume that can be placed."""
 
@@ -162,6 +164,8 @@ def solve(
         used = set(choice) - {None}
         if goal is Goal.FILL_BIN and len(used) > 1:
             continue
+        if not follows_groups(items, bins, choice, apart, together):
+            continue
         volume = sum(
             int(item.volume)
             for item, n in zip(items, choice, strict=True)
@@ -179,6 +183,33 @@ def solve(
         ):
             lowest[volume] = cost
     return lowest
+
+
+def follows_groups(
+    items: Sequence[Item],
+    bins: Sequence[Bin],
+    choice: Sequence[int | None],
+    apart: Sequence[Sequence[str]],
+    together: Sequence[str],
+) -> bool:
+    """Tell if the rules about groups accept what is in each bin."""
+    pairs = [list(pair) for pair in apart] + [list(pair)[::-1] for pair in apart]
+    for n, bin in enumerate(bins):
+        new = [i for i, chosen in zip(items, choice, strict=True) if chosen == n]
+        if any(i.only_in is not None and bin.name not in i.only_in for i in new):
+            return False
+        for number, item in enumerate(new):
+            others = new[:number] + new[number + 1 :] + [p.item for p in bin.fixed]
+            if any([item.group, other.group] in pairs for other in others):
+                return False
+    for group in together:
+        places = {n for i, n in zip(items, choice, strict=True) if i.group == group}
+        homes = {
+            n for n, bin in enumerate(bins) for p in bin.fixed if p.item.group == group
+        }
+        if places and places != {None} and len(places | homes) > 1:
+            return False
+    return True
 
 
 def get_cells(placement: Placement | Space) -> Cells:

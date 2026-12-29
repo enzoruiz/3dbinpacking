@@ -30,6 +30,10 @@ def find_problems(result: PackingResult) -> list[str]:
         for problem in find_bin_problems(packed, result.min_support):
             problems.append(f"bin {number} ({packed.bin.name}): {problem}")
 
+        for problem in _check_apart(packed, result.apart):
+            problems.append(f"bin {number} ({packed.bin.name}): {problem}")
+    problems += _check_together(result)
+
     # Equal items are interchangeable, so what matters is how many there are.
     given = Counter(result.items)
     found = Counter(p.item for packed in result.bins for p in packed.placements)
@@ -89,6 +93,7 @@ def _find_problems(
     first_new = len(bin.fixed)  # the fixed ones do not need support
     return [
         *([] if new else _check_empty_bin(bin, size, shelves, zones)),
+        *_check_names(bin, new),
         *_check_rotations(placements),
         *_check_bounds(placements, regions, size),
         *_check_overlaps(placements, regions),
@@ -101,6 +106,46 @@ def _find_problems(
         *_check_stackable(placements, regions, shelves),
         *_check_weight_on_top(placements, regions, contacts),
     ]
+
+
+def _check_apart(packed: PackedBin, apart: Iterable[tuple[str, str]]) -> Iterator[str]:
+    """Look for groups that share the bin. Two fixed items can: the user knows why."""
+    new = Counter(p.item.group for p in packed.placements)
+    fixed = Counter(p.item.group for p in packed.bin.fixed)
+    for one, other in apart:
+        if one == other:
+            total = new[one] + fixed[one]
+            if new[one] and total > 1:
+                yield f"it has {total} items of {one!r}, which go apart"
+        elif (new[one] and new[other] + fixed[other]) or (new[other] and fixed[one]):
+            yield f"it has items of {one!r} and {other!r}, which go apart"
+
+
+def _check_together(result: PackingResult) -> Iterator[str]:
+    for group in result.together:
+        places = {
+            n
+            for n, packed in enumerate(result.bins)
+            for p in packed.placements
+            if p.item.group == group
+        }
+        # The bins are not used only because of what is fixed in them.
+        fixed = {
+            bin
+            for bin in result.given_bins
+            if any(p.item.group == group for p in bin.fixed)
+        }
+        is_far = fixed and any(result.bins[n].bin not in fixed for n in places)
+        is_missing = any(item.group == group for item in result.unplaced)
+        if places and (len(places) > 1 or is_missing or is_far):
+            yield f"the items of {group!r} are not all in the same bin"
+
+
+def _check_names(bin: Bin, placements: Sequence[Placement]) -> Iterator[str]:
+    for placement in placements:
+        names = placement.item.only_in
+        if names is not None and bin.name not in names:
+            yield f"{_describe(placement)} cannot go in this bin"
 
 
 def _check_empty_bin(
