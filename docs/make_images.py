@@ -1,4 +1,4 @@
-"""Take the pictures of README.md from the page of example.py. It needs Chrome.
+"""Take the pictures of README.md: from example.py, and one of a van. It needs Chrome.
 
 python docs/make_images.py
 """
@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 
 from PIL import Image
+
+from py3dbp import Bin, Item, PackingResult, Placement, Shelf, Space, pack
 
 DOCS = Path(__file__).parent
 sys.path.insert(0, str(DOCS.parent / "tests"))
@@ -34,6 +36,23 @@ def save(photo: Image.Image, name: str) -> None:
     colors.save(DOCS / name, optimize=True)
 
 
+def pack_van() -> PackingResult:
+    """Return a van with a fridge inside, a shelf and room to walk."""
+    fridge = Item("Fridge", 60, 120, 60, 70)
+    van = Bin(
+        "Van",
+        180,
+        190,
+        300,
+        fixed=[Placement(fridge, (0, 0, 240))],
+        shelves=[Shelf(height=125, thickness=3, max_weight=200)],
+        blocked=[Space((60, 0, 0), (50, 190, 300))],
+    )
+    boxes = [Item("Large box", 60, 40, 60, 12)] * 12
+    boxes += [Item("Small box", 35, 30, 50, 5)] * 12
+    return pack(boxes, [van], min_support=0.8)
+
+
 def main() -> None:
     result = runpy.run_path(str(DOCS.parent / "example.py"))["result"]
     page = result.to_html()
@@ -56,6 +75,11 @@ def main() -> None:
             browser.run("document.querySelector('#help').hidden = true")
             browser.wait()
             save(take(browser, browser.run(STAGE)), name)
+
+        browser.open(pack_van().to_html(), **size)
+        browser.run("document.querySelector('#help').hidden = true")
+        browser.wait()
+        save(take(browser), "van.png")
 
         browser.open(page, "#bin=2&step=0", **size)
         # The picture has no buttons, because in a picture they do nothing.

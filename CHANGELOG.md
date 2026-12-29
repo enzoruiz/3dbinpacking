@@ -11,6 +11,7 @@ Code for 2.0 works as it is.
 - **New:** keep items apart or together. Give them a `group`, and use `apart=[("food", "cleaning")]` and `together=["table"]` in `pack()` (#75).
 - **New:** choose the bins of an item with `only_in=["Cold truck"]` (#75).
 - **New:** know why an item has no place with `result.unplaced_reasons` (#76).
+- **New:** `to_html()` and `plot()` show what was already in the bin, the shelves and the blocked parts (#77).
 
 ## 2.0.0 (2026-12-29)
 

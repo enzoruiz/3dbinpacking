@@ -14,7 +14,8 @@ from html import escape
 from importlib.resources import files
 from typing import TYPE_CHECKING, Any
 
-from .models import Item
+from ._numbers import add
+from .models import Item, Placement, Shelf, Space
 from .reasons import Reason
 
 if TYPE_CHECKING:
@@ -106,6 +107,51 @@ def _describe_bin(packed: "PackedBin", kinds: dict[Kind, int]) -> dict[str, Any]
             ]
             for placement in placements
         ],
+        "extras": [
+            *map(_describe_fixed, bin.fixed),
+            *(_describe_shelf(packed, shelf) for shelf in bin.shelves),
+            *map(_describe_zone, bin.blocked),
+        ],
+    }
+
+
+def _describe_fixed(placement: Placement) -> dict[str, Any]:
+    return {
+        "type": "fixed",
+        "name": placement.item.name,
+        "position": _write_all(placement.position),
+        "size": _write_all(placement.size),
+        "weight": _write(placement.item.weight),
+        "rotation": placement.rotation.name,
+    }
+
+
+def _describe_shelf(packed: "PackedBin", shelf: Shelf) -> dict[str, Any]:
+    bin = packed.bin
+    higher = [other.height for other in bin.shelves if other.height > shelf.height]
+    ceiling = min(higher, default=bin.height)
+    on_it = (
+        placement.item.weight
+        for placement in (*bin.fixed, *packed.placements)
+        if shelf.height < placement.position[1] < ceiling
+    )
+    zero, limit = Decimal(0), shelf.max_weight
+    return {
+        "type": "shelf",
+        "name": f"Shelf at {_write(shelf.height)}",
+        "position": _write_all((zero, shelf.height, zero)),
+        "size": _write_all((bin.width, shelf.thickness, bin.depth)),
+        "weight": _write(add(*on_it)),
+        "maxWeight": None if limit is None else _write(limit),
+    }
+
+
+def _describe_zone(zone: Space) -> dict[str, Any]:
+    return {
+        "type": "zone",
+        "name": "Keep empty",
+        "position": _write_all(zone.position),
+        "size": _write_all(zone.size),
     }
 
 

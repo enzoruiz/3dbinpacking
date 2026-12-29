@@ -170,6 +170,10 @@ print(result.is_complete)
 True
 ```
 
+The page shows what was already in the bin in gray, the shelves, and in red what stays empty:
+
+![A van with a fridge inside, a shelf and room to walk](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/van.png)
+
 - A `Shelf` covers the whole width and depth. Its `height` is from the floor to its lower side. The walls hold it, so fragile items can go under it. `max_weight` limits what is on it.
 - A blocked `Space` has a position and a size, and nothing goes in it. It does not hold anything either. For something solid that can hold items, such as a wheel arch, use `fixed`.
 

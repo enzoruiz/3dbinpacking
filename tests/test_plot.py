@@ -7,7 +7,7 @@ from decimal import Decimal
 import matplotlib
 import pytest
 
-from py3dbp import Bin, Item, Rotation
+from py3dbp import Bin, Item, Rotation, Shelf, Space
 from py3dbp.result import PackedBin, Placement
 
 matplotlib.use("Agg")
@@ -105,3 +105,28 @@ def test_only_plot_needs_matplotlib():
     )
 
     assert (result.stdout, result.stderr) == ("1 1\n", "")
+
+
+def test_what_is_in_the_bin_is_drawn_too():
+    fixed = place(Item("safe", 2, 2, 2), 0, 0, 0)
+    bin = Bin(
+        "bin",
+        9,
+        8,
+        7,
+        fixed=[fixed],
+        shelves=[Shelf(4, 1)],
+        blocked=[Space((5, 5, 0), (4, 3, 7))],
+    )
+    figure = PackedBin(bin, (place(Item("a", 1, 1, 1), 3, 0, 0),)).plot()
+    assert get_boxes(figure) == [
+        ((3, 0, 0), (4, 1, 1)),
+        ((0, 0, 0), (2, 2, 2)),
+        ((0, 0, 4), (9, 7, 5)),
+    ]
+    assert [text.get_text() for text in figure.axes[0].texts] == ["a", "safe"]
+    ends = [line.get_data_3d() for line in figure.axes[0].lines]
+    sides = [
+        (min(map(min, axis)), max(map(max, axis))) for axis in zip(*ends, strict=True)
+    ]
+    assert sides == [(5, 9), (0, 7), (5, 8)]
