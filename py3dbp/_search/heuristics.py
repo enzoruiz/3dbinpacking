@@ -1,0 +1,718 @@
+"""Fast search: good plans, without a proof.
+
+A container is filled in one of two ways. Space first takes an empty space and looks
+for the block of equal boxes that suits it best (Parreno and others, "A maximal-space
+algorithm for the container loading problem", 2008). Box first takes a box and looks
+for the best space for it. A rule says which way to use and how to compare. Then
+improve() takes a part of the plan out and fills it again, many times.
+"""
+
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from enum import Enum
+from fractions import Fraction
+from math import inf
+from operator import itemgetter
+from random import Random
+
+from .._spaces import Space
+from .budget import Budget, BudgetExhausted
+from .loading import Block, Loading, find_blocks
+from .problem import Plan, Problem, Size
+
+
+class Order(Enum):
+    """Which empty space goes first: the axes to compare, from the first one."""
+
+    LOW_DEEP = (1, 2, 0)
+    LOW_WIDE = (1, 0, 2)
+    WIDE = (0, 1, 2)
+    DEEP = (2, 1, 0)
+    CORNER = ()  # the nearest to a corner of the floor, whichever it is
+
+
+class Fit(Enum):
+    """What makes one block better than another in the same space."""
+
+    ROOM = "room"  # the most volume, counting the room beside it that can be used
+    GAPS = "gaps"  # the smallest gaps
+
+
+class First(Enum):
+    """Which boxes go first when each box looks for its space."""
+
+    VOLUME = "volume"
+    LONGEST_SIDE = "longest side"
+    BASE = "base"
+    WEIGHT = "weight"
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    """One way to build a plan.
+
+    When boxes go first, Fit.ROOM takes the first space in the order, Order.CORNER is
+    the same as Order.LOW_DEEP, and axes and skipped are not used.
+    """
+
+    order: Order = Order.CORNER
+    fit: Fit = Fit.ROOM
+    axes: tuple[int, int, int] = (0, 2, 1)  # how a block grows if boxes are few
+    first: First | None = None  # None: space first
+    by_cost: bool = True  # prefer containers with more volume for their cost
+    noise: int = 0  # how much the volumes are changed at random, up to SCALE
+    skipped: float = 0  # how often a block is not even considered
+
+
+SCALE = 1024  # whole numbers instead of fractions of one: they never overflow
+
+RULES = (
+    Rule(),
+    Rule(first=First.VOLUME, order=Order.LOW_DEEP, fit=Fit.GAPS),
+    Rule(axes=(2, 1, 0), by_cost=False),
+    Rule(first=First.WEIGHT, order=Order.LOW_DEEP),
+    Rule(Order.LOW_DEEP),
+    Rule(Order.DEEP, axes=(1, 0, 2), by_cost=False),
+    Rule(first=First.VOLUME, order=Order.LOW_DEEP),
+    Rule(Order.LOW_WIDE, axes=(2, 1, 0)),
+    Rule(first=First.BASE, order=Order.LOW_DEEP, fit=Fit.GAPS, by_cost=False),
+    Rule(Order.WIDE, axes=(2, 1, 0)),
+    Rule(fit=Fit.GAPS),
+    Rule(Order.LOW_DEEP, axes=(2, 1, 0), by_cost=False),
+    Rule(Order.DEEP),
+    Rule(axes=(1, 0, 2)),
+    Rule(first=First.LONGEST_SIDE, order=Order.LOW_DEEP, fit=Fit.GAPS),
+)
+
+
+def build_plans(problem: Problem, budget: Budget) -> Plan:
+    """Return the best plan of a fixed list of rules.
+
+    The first rule always finishes. The others stop when there is no budget left.
+    """
+    if not problem.boxes:
+        return ()
+
+    count = [box.count for box in problem.boxes]
+    available = [container.count for container in problem.containers]
+    best: Plan = ()
+    best_score = problem.score(best)
+
+    unlimited = Budget(inf)
+    builder = _Builder(problem, unlimited, Random(0))
+    try:
+        for rule in RULES:
+            loadings = builder.build(count[:], rule, available, problem.max_containers)
+            plan = tuple(loading.to_load() for loading in loadings)
+            score = problem.score(plan)
+            if score < best_score:
+                best, best_score = plan, score
+            if builder.budget is unlimited:
+                builder.budget = budget
+                budget.spend(builder.spent)
+    except BudgetExhausted:
+        pass
+
+    return best
+
+
+def improve(
+    problem: Problem,
+    plan: Plan,
+    budget: Budget,
+    rng: Random,
+    target: tuple[int, int] | None = None,
+) -> Plan:
+    """Take a part of the plan out and fill it again, until the budget ends.
+
+    It also ends when the unplaced volume and the cost are as good as the target. It
+    never returns a worse plan.
+    """
+    score = problem.score(plan)
+    if not problem.boxes or (target is not None and score[:2] <= target):
+        return plan
+
+    search = _Improvement(problem, budget, rng)
+    try:
+        search.start(plan)
+        while target is None or search.best_rank[:2] > target:
+            search.step()
+    except BudgetExhausted:
+        pass
+
+    better = tuple(loading.to_load() for loading in search.best)
+    return better if better and problem.score(better) < score else plan
+
+
+# A block of one box: the most that it can be worth, the box, its size, its value.
+_Option = tuple[int, int, int, int, int, int]
+
+
+class _Reach(dict[int, int]):
+    """For each gap, the longest row of boxes that fits in it, along one axis."""
+
+    LONGEST = 1 << 14  # in longer containers it only looks at the shortest side
+
+    def __init__(self, rows: Iterable[tuple[tuple[int, ...], int]], side: int) -> None:
+        super().__init__()
+        rows = list(rows)
+        self._shortest = min((sides[0] for sides, _ in rows), default=side + 1)
+        self._sums = 0  # bit n is 1 if some boxes in a row are n long
+        if side > self.LONGEST:
+            return
+
+        mask = (1 << (side + 1)) - 1
+        sums = 1
+        for sides, count in rows:
+            for _ in range(min(count, side // sides[0])):
+                longer = sums
+                for length in sides:
+                    longer |= sums << length
+                longer &= mask
+                if longer == sums:
+                    break
+                sums = longer
+        self._sums = sums
+
+    def __missing__(self, gap: int) -> int:
+        if gap < self._shortest:
+            longest = 0
+        elif self._sums:
+            longest = (self._sums & ((2 << gap) - 1)).bit_length() - 1
+        else:
+            longest = gap
+        self[gap] = longest
+        return longest
+
+
+class _Distances(dict[Space, tuple[int | Space, ...]]):
+    """How far each space is from the nearest corner of the floor."""
+
+    def __init__(self, size: Size) -> None:
+        super().__init__()
+        self._size = size
+
+    def __missing__(self, space: Space) -> tuple[int | Space, ...]:
+        x1, y1, z1, x2, _, z2 = space
+        width, _, depth = self._size
+        near = sorted((y1, min(x1, width - x2), min(z1, depth - z2)))
+        distance = self[space] = (*near, space)
+        return distance
+
+
+def _is_changed(space: Space, box: Block) -> bool:
+    """Tell if a new box takes room from a space or can hold what goes in it."""
+    x1, y1, z1, x2, y2, z2 = space
+    top = box.y + box.height
+    return (
+        y1 <= top
+        and y2 > box.y
+        and box.x < x2
+        and box.x + box.width > x1
+        and box.z < z2
+        and box.z + box.depth > z1
+    )
+
+
+class _Builder:
+    """Fills containers with the boxes that are left, following a rule.
+
+    What is left is a list with how many boxes there are of each kind.
+    """
+
+    def __init__(self, problem: Problem, budget: Budget, rng: Random) -> None:
+        self.problem = problem
+        self.budget = budget
+        self.rng = rng
+        self.spent: float = 0
+        self._has_physics = problem.has_physics
+        # The units of each step come from measuring it. If they are not right the
+        # results are still correct, but the time without a limit is not as expected.
+        # What it costs to compare a new box with one that is already placed.
+        self._check_cost = 0.15
+        if problem.min_support:
+            self._check_cost += 0.1
+        if any(box.max_load is not None for box in problem.boxes):
+            self._check_cost += 0.25
+        self._volumes = [box.volume for box in problem.boxes]
+        self._weights = [box.weight for box in problem.boxes]
+        # For each axis, the different sides that each box can have along it.
+        self._sides = [
+            [tuple(sorted({size[axis] for size in box.sizes})) for box in problem.boxes]
+            for axis in range(3)
+        ]
+        # The cheapest first, so the first one that takes everything is the best.
+        self._containers = sorted(
+            range(len(problem.containers)),
+            key=lambda n: (problem.containers[n].cost, problem.containers[n].volume, n),
+        )
+
+    def spend(self, units: float) -> None:
+        """Use some budget. One unit is about a millionth of a second."""
+        self.spent += units
+        self.budget.spend(units)
+
+    def place(self, loading: Loading, block: Block) -> None:
+        self.spend(3 + 0.4 * len(loading.spaces))
+        loading.place(block)
+
+    def find_smallest(self, left: Sequence[int]) -> Size:
+        """Return the shortest side along each axis of the boxes that are left."""
+        width, height, depth = (
+            min((row[0] for row, n in zip(sides, left, strict=True) if n), default=1)
+            for sides in self._sides
+        )
+        return width, height, depth
+
+    def build(
+        self, left: list[int], rule: Rule, available: Sequence[int], limit: int
+    ) -> list[Loading]:
+        """Fill containers one by one, and take what they hold out of left."""
+        loadings: list[Loading] = []
+        available = list(available)
+        smallest = self.find_smallest(left)
+        while len(loadings) < limit and any(left):
+            best: tuple[Loading, list[int]] | None = None
+            best_value: tuple[Fraction, int] | None = None
+            by_cost = rule.by_cost and len(loadings) + 1 < limit
+            for number in self._containers:
+                if not available[number]:
+                    continue
+                rest = left[:]
+                loading = Loading(self.problem, number, smallest)
+                self.fill(loading, rest, rule)
+                if not loading.blocks:
+                    continue
+                if not any(rest):
+                    best = loading, rest
+                    break
+                volume = loading.used_volume
+                cost = self.problem.containers[number].cost
+                if not by_cost:
+                    value = Fraction(volume), volume
+                elif cost:
+                    value = Fraction(volume, cost), volume
+                else:  # free, so better than any other
+                    value = Fraction(self.problem.volume + volume), volume
+                if best_value is None or value > best_value:
+                    best = loading, rest
+                    best_value = value
+            if best is None:
+                break
+            loading, left[:] = best
+            available[loading.container] -= 1
+            loadings.append(loading)
+        return loadings
+
+    def fill(self, loading: Loading, left: list[int], rule: Rule) -> None:
+        """Place boxes until no more fit, and take them out of left."""
+        reach = [
+            _Reach(
+                [(row, n) for row, n in zip(sides, left, strict=True) if n],
+                loading.size[axis],
+            )
+            for axis, sides in enumerate(self._sides)
+        ]
+        self.spend(60)
+        if rule.first is None:
+            self._fill_spaces(loading, left, rule, reach)
+        else:
+            self._fill_boxes(loading, left, rule, rule.first)
+
+    def _change(self, value: int, noise: int) -> int:
+        """Return a value made smaller at random."""
+        if not noise:
+            return value
+        return value * (SCALE - self.rng.randrange(noise)) // SCALE
+
+    def _fill_spaces(
+        self, loading: Loading, left: list[int], rule: Rule, reach: list[_Reach]
+    ) -> None:
+        options: list[_Option] = []
+        for number, box in enumerate(self.problem.boxes):
+            if left[number]:
+                value = self._change(box.volume, rule.noise)
+                options += [
+                    (value * left[number], number, *size, value) for size in box.sizes
+                ]
+        options.sort(reverse=True)
+
+        order: Callable[[Space], object]
+        if rule.order is Order.CORNER:
+            order = _Distances(loading.size).__getitem__
+        else:
+            order = itemgetter(*rule.order.value, 3, 4, 5)
+
+        # Where nothing fits now. With physics a new box can change that.
+        refused: list[Space] = []
+        while loading.spaces and options:
+            space = min(loading.spaces, key=order)
+            self.spend(3 + 0.05 * len(loading.spaces) + 0.08 * len(options))
+            block = self._find_block(loading, space, options, left, rule, reach)
+            if block is None:
+                loading.spaces.remove(space)
+                if self._has_physics:
+                    refused.append(space)
+                continue
+
+            if refused:
+                changed = [space for space in refused if _is_changed(space, block)]
+                refused = [space for space in refused if not _is_changed(space, block)]
+                loading.spaces += changed
+            self.place(loading, block)
+            left[block.box] -= block.boxes
+            if not left[block.box]:
+                options = [option for option in options if left[option[1]]]
+
+    def _find_block(
+        self,
+        loading: Loading,
+        space: Space,
+        options: list[_Option],
+        left: list[int],
+        rule: Rule,
+        reach: list[_Reach],
+    ) -> Block | None:
+        """Return the block that suits a space best."""
+        x1, y1, z1, x2, y2, z2 = space
+        space_width, space_height, space_depth = x2 - x1, y2 - y1, z2 - z1
+        room = space_width * space_height * space_depth
+        reach_x, reach_y, reach_z = reach
+        weight_left = loading.weight_left
+        weights = self._weights
+        by_room = rule.fit is Fit.ROOM
+        single = self._has_physics
+        skipped = rule.skipped
+        random = self.rng.random
+        best: Block | None = None
+        best_value = -1
+        best_gaps: tuple[int, ...] = ()
+        if single:
+            self.spend(1 + 0.1 * len(loading.blocks))
+            if not loading.look_at(space).can_support:
+                return None
+
+        for most, box, width, height, depth, volume in options:
+            if by_room and most + room <= best_value:
+                break  # they are sorted: no other can be better
+            if width > space_width or height > space_height or depth > space_depth:
+                continue
+            if skipped and random() < skipped:
+                continue
+
+            count = left[box]
+            if weight_left is not None and weights[box] * count > weight_left:
+                count = weight_left // weights[box]
+                if not count:
+                    continue
+            if count == 1 or single:
+                columns = layers = rows = count = 1
+            else:
+                columns = space_width // width
+                layers = space_height // height
+                rows = space_depth // depth
+                if columns * layers * rows > count:
+                    most_per_axis = [columns, layers, rows]
+                    for axis in rule.axes:
+                        most_per_axis[axis] = min(most_per_axis[axis], count)
+                        count //= most_per_axis[axis]
+                    columns, layers, rows = most_per_axis
+                count = columns * layers * rows
+
+            gap_x = space_width - columns * width
+            gap_y = space_height - layers * height
+            gap_z = space_depth - rows * depth
+            value = volume * count
+            if by_room:
+                value += (
+                    (space_width - gap_x + reach_x[gap_x])
+                    * (space_height - gap_y + reach_y[gap_y])
+                    * (space_depth - gap_z + reach_z[gap_z])
+                )
+                if value <= best_value:
+                    continue
+                gaps = best_gaps
+            else:
+                gaps = (*sorted((gap_x, gap_y, gap_z)), -value)
+                if best is not None and gaps >= best_gaps:
+                    continue
+
+            x, z = x1, z1
+            if rule.order is Order.CORNER:
+                if loading.size[0] - x2 < x1:
+                    x += gap_x
+                if loading.size[2] - z2 < z1:
+                    z += gap_z
+            block = Block(box, x, y1, z, width, height, depth, columns, layers, rows)
+            if single:
+                allowed = self._find_allowed(loading, space, block)
+                if allowed is None:
+                    continue
+                block = allowed
+            best, best_value, best_gaps = block, value, gaps
+
+        return best
+
+    def _find_allowed(
+        self, loading: Loading, space: Space, block: Block
+    ) -> Block | None:
+        """Return the block, moved to another place in the space if it needs it."""
+        site = loading.look_at(space)
+        if not site.is_possible(block):
+            return None
+        cost = 1 + self._check_cost * site.neighbours
+        self.spend(cost)
+        if site.allows(block):
+            return block
+        for x, z in site.find_spots(space, block):
+            self.spend(cost)
+            moved = block._replace(x=x, z=z)
+            if site.allows(moved):
+                return moved
+        return None
+
+    def _fill_boxes(
+        self, loading: Loading, left: list[int], rule: Rule, first: First
+    ) -> None:
+        boxes = self.problem.boxes
+
+        def get_importance(number: int) -> tuple[int, int]:
+            box = boxes[number]
+            if first is First.VOLUME:
+                value = box.volume
+            elif first is First.LONGEST_SIDE:
+                value = max(box.sizes[0])
+            elif first is First.BASE:
+                value = max(size[0] * size[2] for size in box.sizes)
+            else:
+                value = box.weight
+            return self._change(value * SCALE, rule.noise), box.volume
+
+        numbers = [number for number, count in enumerate(left) if count]
+        for number in sorted(numbers, key=get_importance, reverse=True):
+            while left[number]:
+                block = self._find_space(loading, number, rule)
+                if block is None:
+                    break
+                self.place(loading, block)
+                left[number] -= 1
+
+    def _find_space(self, loading: Loading, number: int, rule: Rule) -> Block | None:
+        """Return the best place for one box."""
+        box = self.problem.boxes[number]
+        self.spend(2 + 0.06 * len(loading.spaces) * len(box.sizes))
+        if loading.weight_left is not None and box.weight > loading.weight_left:
+            return None
+
+        by_position = rule.fit is Fit.ROOM
+        first, second, third = rule.order.value or Order.LOW_DEEP.value
+        best: Block | None = None
+        best_value: tuple[int, ...] = ()
+        for space in loading.spaces:
+            x1, y1, z1, x2, y2, z2 = space
+            space_width, space_height, space_depth = x2 - x1, y2 - y1, z2 - z1
+            position = space[first], space[second], space[third]
+            if by_position and best is not None and position > best_value[:3]:
+                continue
+            for width, height, depth in box.sizes:
+                if width > space_width or height > space_height or depth > space_depth:
+                    continue
+                gaps = sorted(
+                    (space_width - width, space_height - height, space_depth - depth)
+                )
+                value = (*position, *gaps) if by_position else (*gaps, *position)
+                if best is not None and value >= best_value:
+                    continue
+                block = Block(number, x1, y1, z1, width, height, depth)
+                if self._has_physics:
+                    allowed = self._find_allowed(loading, space, block)
+                    if allowed is None:
+                        continue
+                    block = allowed
+                best, best_value = block, value
+        return best
+
+
+# The unplaced volume, the cost, the volume of the containers, and how even they are.
+_Rank = tuple[int, int, int, int]
+
+
+class _Improvement:
+    """Ruin and recreate: the plan of now, and the best one until now."""
+
+    MEMORY = 10  # a step can be as bad as the plan of so many steps ago
+
+    def __init__(self, problem: Problem, budget: Budget, rng: Random) -> None:
+        self._problem = problem
+        self._rng = rng
+        self._builder = _Builder(problem, budget, rng)
+        self._steps = 0
+        self._loadings: list[Loading] = []
+        self._left = [box.count for box in problem.boxes]
+        self.best: list[Loading] = []
+        self.best_rank = self._rank(self._loadings, self._left)
+        self._rank_now = self.best_rank
+        self._ranks = [self.best_rank] * self.MEMORY
+
+    def start(self, plan: Plan) -> None:
+        for load in plan:
+            blocks = find_blocks(self._problem, load)
+            self._loadings.append(self._refill(load.container, blocks, self._left))
+            for block in blocks:
+                self._left[block.box] -= block.boxes
+        self.best = self._loadings
+        self.best_rank = self._rank(self._loadings, self._left)
+        self._rank_now = self.best_rank
+        self._ranks = [self.best_rank] * self.MEMORY
+
+    def step(self) -> None:
+        """Try one change, and keep it if it is not worse."""
+        self._builder.spend(20)
+        loadings, left = self._change()
+        rank = self._rank(loadings, left)
+        self._steps += 1
+        turn = self._steps % self.MEMORY
+        if rank <= self._rank_now or rank <= self._ranks[turn]:
+            self._loadings, self._left, self._rank_now = loadings, left, rank
+            if rank < self.best_rank:
+                self.best, self.best_rank = loadings, rank
+        self._ranks[turn] = self._rank_now
+
+    def _rank(self, loadings: list[Loading], left: list[int]) -> _Rank:
+        boxes = self._problem.boxes
+        containers = [self._problem.containers[load.container] for load in loadings]
+        uneven = 0
+        for loading in loadings:
+            volume, weight = self._get_use(loading)
+            uneven += volume**2 + weight**2
+        return (
+            sum(box.volume * n for box, n in zip(boxes, left, strict=True)),
+            sum(container.cost for container in containers),
+            sum(container.volume for container in containers),
+            -uneven,
+        )
+
+    def _get_use(self, loading: Loading) -> tuple[int, int]:
+        """Return how full a container is, in volume and in weight, up to SCALE**2."""
+        container = self._problem.containers[loading.container]
+        volume = loading.used_volume * SCALE**2 // container.volume
+        if loading.weight_left is None or not container.max_weight:
+            return volume, 0
+        weight = container.max_weight - loading.weight_left
+        return volume, weight * SCALE**2 // container.max_weight
+
+    def _choose_rule(self) -> Rule:
+        random = self._rng
+        order = Order.CORNER
+        if random.random() < 0.5:
+            order = random.choice(tuple(Order))
+        first, second, third = random.sample(range(3), 3)
+        return Rule(
+            order,
+            Fit.GAPS if random.random() < 0.05 else Fit.ROOM,
+            (first, second, third),
+            random.choice(tuple(First)) if random.random() < 0.1 else None,
+            random.random() < 0.5,
+            random.choice((0, SCALE // 10, SCALE // 3)),
+            random.choice((0, 0.03, 0.1)),
+        )
+
+    def _change(self) -> tuple[list[Loading], list[int]]:
+        """Return a plan with some part done again, and the boxes left out of it."""
+        problem = self._problem
+        random = self._rng
+        rule = self._choose_rule()
+        left = self._left[:]
+        loadings = sorted(self._loadings, key=lambda load: max(self._get_use(load)))
+
+        dice = random.random()
+        if not loadings:
+            pass
+        elif len(loadings) > 1 and dice < 0.4:
+            for _ in range(random.randint(1, min(3, len(loadings)))):
+                self._empty(self._take(loadings), left)
+        elif len(problem.containers) > 1 and dice < 0.5:
+            self._move_to_cheaper(loadings, left, rule)
+        else:
+            self._redo_part(loadings, left, rule)
+
+        room = problem.max_containers - len(loadings)
+        if room and any(left):
+            available = self._find_available(loadings)
+            loadings += self._builder.build(left, rule, available, room)
+        return loadings, left
+
+    def _take(self, loadings: list[Loading]) -> Loading:
+        """Take one out. They are sorted, and the emptiest ones go more often."""
+        return loadings.pop(int(len(loadings) * self._rng.random() ** 2))
+
+    def _empty(self, loading: Loading, left: list[int]) -> None:
+        for block in loading.blocks:
+            left[block.box] += block.boxes
+
+    def _find_available(self, loadings: list[Loading]) -> list[int]:
+        available = [container.count for container in self._problem.containers]
+        for loading in loadings:
+            available[loading.container] -= 1
+        return available
+
+    def _move_to_cheaper(
+        self, loadings: list[Loading], left: list[int], rule: Rule
+    ) -> None:
+        """Move all that a container holds to a cheaper or smaller one."""
+        old = self._take(loadings)
+        self._empty(old, left)
+        containers = self._problem.containers
+        limit = containers[old.container].cost, containers[old.container].volume
+        available = [
+            count if (container.cost, container.volume) < limit else 0
+            for container, count in zip(
+                containers, self._find_available(loadings), strict=True
+            )
+        ]
+        loadings += self._builder.build(left, rule, available, 1)
+
+    def _redo_part(self, loadings: list[Loading], left: list[int], rule: Rule) -> None:
+        """Take some blocks out of a container and fill it again.
+
+        The emptiest container is emptied too, so its boxes can go to this one.
+        """
+        random = self._rng
+        loading = self._take(loadings)
+        blocks = loading.blocks
+        if random.random() < 0.5:
+            kept = blocks[: random.randrange(len(blocks))]
+            removed = blocks[len(kept) :]
+        else:
+            centre = random.choice(blocks)
+
+            def get_distance(n: int) -> tuple[int, int]:
+                block = blocks[n]
+                sides = zip(block[1:4], centre[1:4], strict=True)
+                return sum(abs(a - b) for a, b in sides), n
+
+            nearest = sorted(range(len(blocks)), key=get_distance)
+            rest = sorted(nearest[random.randint(1, max(1, len(blocks) // 2)) :])
+            kept = [blocks[n] for n in rest]
+            removed = [blocks[n] for n in sorted(nearest[: len(blocks) - len(rest)])]
+
+        for block in removed:
+            left[block.box] += block.boxes
+        if loadings and random.random() < 0.8:
+            self._empty(loadings.pop(0), left)
+
+        new = self._refill(loading.container, kept, left)
+        self._builder.fill(new, left, rule)
+        if new.blocks:
+            loadings.append(new)
+
+    def _refill(self, container: int, blocks: list[Block], left: list[int]) -> Loading:
+        """Place blocks again. One that has lost its support goes to left."""
+        smallest = self._builder.find_smallest(left)
+        loading = Loading(self._problem, container, smallest)
+        for block in blocks:
+            if loading.allows(block):
+                self._builder.place(loading, block)
+            else:
+                left[block.box] += block.boxes
+        return loading

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "py3dbp"
-version = "1.4.1"
+version = "2.0.0.dev0"
 description = "3D Bin Packing"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -35,10 +35,10 @@ Issues = "https://github.com/enzoruiz/3dbinpacking/issues"
 Changelog = "https://github.com/enzoruiz/3dbinpacking/blob/master/CHANGELOG.md"
 
 [tool.setuptools]
-packages = ["py3dbp"]
+packages = ["py3dbp", "py3dbp._search"]
 
 [tool.setuptools.package-data]
-py3dbp = ["py.typed"]
+py3dbp = ["py.typed", "web/*"]
 
 [dependency-groups]
 dev = ["matplotlib==3.11.2", "mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8"]
@@ -53,7 +53,6 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["B", "E", "F", "I", "UP", "W"]
-ignore = ["UP031"] # string() builds its public output with % formatting
 
 [tool.mypy]
 files = ["py3dbp"]

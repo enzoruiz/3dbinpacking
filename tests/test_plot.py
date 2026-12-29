@@ -2,11 +2,13 @@
 
 import subprocess
 import sys
+from decimal import Decimal
 
 import matplotlib
 import pytest
 
-from py3dbp import Bin, Item, Packer, RotationType
+from py3dbp import Bin, Item, Rotation
+from py3dbp.result import PackedBin, Placement
 
 matplotlib.use("Agg")
 
@@ -18,6 +20,10 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 def close_figures():
     yield
     pyplot.close("all")
+
+
+def place(item, *position, rotation=Rotation.WHD):
+    return Placement(item, tuple(map(Decimal, position)), rotation)
 
 
 def get_boxes(figure):
@@ -33,28 +39,23 @@ def get_boxes(figure):
     return corners
 
 
-@pytest.mark.parametrize("rotation", RotationType.ALL)
+@pytest.mark.parametrize("rotation", Rotation)
 def test_items_are_drawn_with_their_rotated_size_and_the_height_up(rotation):
-    bin = Bin("bin", 9, 9, 9, 9)
-    item = Item("a", 1, 2, 3, 1, [rotation])
-    assert bin.put_item(item, [4, 5, 6])
-    width, height, depth = item.get_dimension()
+    placement = place(Item("a", 1, 2, 3), 4, 5, 6, rotation=rotation)
+    packed = PackedBin(Bin("bin", 9, 9, 9), (placement,))
+    width, height, depth = placement.size
 
-    assert get_boxes(bin.plot()) == [((4, 6, 5), (4 + width, 6 + depth, 5 + height))]
+    assert get_boxes(packed.plot()) == [((4, 6, 5), (4 + width, 6 + depth, 5 + height))]
 
 
-def test_all_items_of_a_packed_bin_are_drawn():
-    packer = Packer()
-    packer.add_bin(Bin("My bin", 5.5, 4, 3, 99))
-    packer.items = [Item(f"item {n}", 1.5, 1, 2, 1) for n in range(5)]
-    packer.pack(min_support=1)
-    bin = packer.bins[0]
-    before = packer.to_dict()
-    axes = bin.plot().axes[0]
+def test_all_the_items_of_a_bin_are_drawn():
+    names = [f"item {n}" for n in range(3)]
+    row = [place(Item(name, 1.5, 1, 2), n * 2, 0, 0) for n, name in enumerate(names)]
+    axes = PackedBin(Bin("My bin", 5.5, 4, 3), tuple(row)).plot().axes[0]
 
-    assert len(bin.items) == len(get_boxes(axes.figure)) == 5
+    assert len(get_boxes(axes.figure)) == 3
     assert axes.get_title() == "My bin"
-    assert [text.get_text() for text in axes.texts] == [i.name for i in bin.items]
+    assert [text.get_text() for text in axes.texts] == names
     assert (axes.get_xlabel(), axes.get_ylabel(), axes.get_zlabel()) == (
         "width",
         "depth",
@@ -65,19 +66,19 @@ def test_all_items_of_a_packed_bin_are_drawn():
         (0, 3),
         (0, 4),
     )
-    assert packer.to_dict() == before
 
 
 def test_the_figure_can_be_saved(tmp_path):
-    bin = Bin("$bin", 2, 2, 2, 9)  # a lone $ or \ must not be read as a formula
-    bin.put_item(Item("$1 \\frac$", 1, 1, 1, 1), [0, 0, 0])
-    bin.plot().savefig(tmp_path / "bin.png")
+    # A lone $ or \\ must not be read as a formula.
+    placement = place(Item("$1 \\frac$", 1, 1, 1), 0, 0, 0)
+    packed = PackedBin(Bin("$bin", 2, 2, 2), (placement,))
+    packed.plot().savefig(tmp_path / "bin.png")
 
     assert (tmp_path / "bin.png").read_bytes().startswith(b"\x89PNG")
 
 
-def test_an_empty_bin_that_was_not_packed_can_be_drawn(tmp_path):
-    figure = Bin("bin", "2.5", 2, 1.5, 9).plot()
+def test_an_empty_bin_can_be_drawn(tmp_path):
+    figure = PackedBin(Bin("bin", "2.5", 2, 1.5), ()).plot()
     figure.savefig(tmp_path / "bin.png")
 
     assert get_boxes(figure) == []
@@ -87,21 +88,20 @@ def test_without_matplotlib_the_error_says_how_to_install_it(monkeypatch):
     monkeypatch.setitem(sys.modules, "matplotlib", None)
 
     with pytest.raises(ImportError, match=r'pip install "py3dbp\[plot\]"'):
-        Bin("bin", 1, 1, 1, 1).plot()
+        PackedBin(Bin("bin", 1, 1, 1), ()).plot()
 
 
-def test_packing_does_not_need_matplotlib():
+def test_only_plot_needs_matplotlib():
     code = (
         "import sys; sys.modules['matplotlib'] = None\n"
-        "from py3dbp import Bin, Item, Packer\n"
-        "packer = Packer()\n"
-        "packer.add_bin(Bin('bin', 1, 1, 1, 1))\n"
-        "packer.add_item(Item('item', 1, 1, 1, 1))\n"
-        "packer.pack()\n"
-        "print(len(packer.bins[0].items))"
+        "from py3dbp import Bin\n"
+        "from py3dbp.checker import find_bin_problems\n"
+        "from py3dbp.result import PackedBin\n"
+        "packed = PackedBin(Bin('bin', 1, 1, 1), ())\n"
+        "print(len(packed.empty_spaces()), len(find_bin_problems(packed)))"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True
     )
 
-    assert (result.stdout, result.stderr) == ("1\n", "")
+    assert (result.stdout, result.stderr) == ("1 1\n", "")

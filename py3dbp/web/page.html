@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src '{{STYLE_HASH}}'; script-src '{{SCRIPT_HASH}}'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{TITLE}}</title>
+<style>{{STYLE}}</style>
+</head>
+<body>
+<noscript><p class="notice">This page needs JavaScript to show the result.</p></noscript>
+<div id="app" hidden>
+<header>
+<h1 id="title"></h1>
+<ul id="summary"></ul>
+</header>
+<main>
+<p id="nothing" class="notice" hidden>No bin was used.</p>
+<nav id="bins" aria-label="Bins" hidden>
+<h2>Bins</h2>
+<ol id="bin-list"></ol>
+</nav>
+<section id="scene" aria-labelledby="bin-title">
+<div class="bin-head">
+<h2 id="bin-title"></h2>
+<p id="bin-data"></p>
+</div>
+<div id="stage">
+<canvas id="view" tabindex="0" role="application" aria-describedby="help"></canvas>
+<div id="labels" aria-hidden="true"></div>
+<div id="tip" aria-hidden="true" hidden></div>
+<p id="no-view" class="notice" hidden>This browser cannot show the 3D view. The list below has all the data.</p>
+<div id="views" class="buttons" role="group" aria-label="Views">
+<button type="button" data-view="3d">3D</button>
+<button type="button" data-view="front">Front</button>
+<button type="button" data-view="side">Side</button>
+<button type="button" data-view="top">Top</button>
+</div>
+<div id="zoom" class="buttons" role="group" aria-label="Zoom">
+<button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+<button type="button" id="zoom-out" aria-label="Zoom out">&minus;</button>
+<button type="button" id="reset">Reset</button>
+</div>
+</div>
+<div id="steps">
+<label for="step">Step by step</label>
+<div class="step-row">
+<button type="button" id="less" aria-label="One item less">&minus;</button>
+<input type="range" id="step" min="0" step="1">
+<button type="button" id="more" aria-label="One item more">+</button>
+<output id="step-text" for="step"></output>
+</div>
+<p class="hint">From the bottom up. It does not consider the door or the unloading.</p>
+</div>
+<p id="help" class="hint">Drag to turn, use the wheel or two fingers to zoom, and press Shift and drag to move. With the keyboard: arrows, + and -, 0 to start again, and 1 to 4 for the views.</p>
+</section>
+<aside aria-label="Items">
+<section id="selected" aria-labelledby="selected-title" hidden>
+<div class="selected-head">
+<h2 id="selected-title"></h2>
+<button type="button" id="clear">Clear</button>
+</div>
+<dl id="selected-data"></dl>
+</section>
+<details id="kinds" open>
+<summary>Kinds of items</summary>
+<label class="check"><input type="checkbox" id="through"> See through</label>
+<ul id="kind-list"></ul>
+</details>
+<section aria-labelledby="items-title">
+<h2 id="items-title">Items</h2>
+<input type="search" id="search" aria-label="Search an item by name" placeholder="Search by name" autocomplete="off">
+<p id="no-items" class="hint" hidden>No item has this name.</p>
+<ol id="item-list"></ol>
+</section>
+</aside>
+<section id="unplaced" aria-labelledby="unplaced-title" hidden>
+<h2 id="unplaced-title">Without a place</h2>
+<ul id="unplaced-list"></ul>
+</section>
+</main>
+<p id="status" class="only-read" role="status"></p>
+</div>
+<script type="application/json" id="data">{{DATA}}</script>
+<script>{{SCRIPT}}</script>
+</body>
+</html>

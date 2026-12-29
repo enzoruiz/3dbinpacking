@@ -1,0 +1,409 @@
+"""The state of one container while it is filled."""
+
+from collections.abc import Iterator
+from fractions import Fraction
+from typing import NamedTuple
+
+from .._spaces import Space, cut
+from .problem import Box, Load, Placed, Problem, Size
+
+# The base of a placed box: its lowest corner (x, z), then the opposite one.
+Base = tuple[int, int, int, int]
+Top = tuple[int, int, int, int, int]  # the number of the placed box, then its base
+
+
+class Block(NamedTuple):
+    """Equal boxes in the same rotation, side by side. The size is of one box."""
+
+    box: int
+    x: int
+    y: int
+    z: int
+    width: int
+    height: int
+    depth: int
+    columns: int = 1  # along the width
+    layers: int = 1  # along the height
+    rows: int = 1  # along the depth
+
+    @property
+    def boxes(self) -> int:
+        """How many boxes there are in the block."""
+        return self.columns * self.layers * self.rows
+
+
+class Loading:
+    """A container with some blocks inside, and all that is left in it.
+
+    The spaces are the largest empty ones, as in py3dbp._spaces: they overlap, and
+    together they cover all the empty room. Those with a side shorter than smallest
+    are left out. To go back to an earlier state, place its first blocks again in a
+    new Loading.
+    """
+
+    __slots__ = (
+        "_boxes",
+        "_physics",
+        "_sites",
+        "_smallest",
+        "blocks",
+        "container",
+        "size",
+        "spaces",
+        "used_volume",
+        "weight_left",
+    )
+
+    def __init__(
+        self, problem: Problem, container: int, smallest: Size = (1, 1, 1)
+    ) -> None:
+        kind = problem.containers[container]
+        self.container = container
+        self.size = kind.size
+        self.spaces: list[Space] = [(0, 0, 0, *kind.size)]
+        self.used_volume = 0
+        self.weight_left = kind.max_weight  # None without a limit
+        self.blocks: list[Block] = []
+        self._smallest = smallest
+        self._physics = _Physics(problem) if problem.has_physics else None
+        self._boxes = problem.boxes
+        self._sites: dict[Space, Site] = {}  # until the next block
+
+    def allows(self, block: Block) -> bool:
+        """Tell if the physical rules accept a block, which has to be in a space."""
+        if self._physics is None:
+            return True
+        x, y, z = block.x, block.y, block.z
+        x2, z2 = x + block.width, z + block.depth
+        return self._physics.look_at(x, y, z, x2, z2).allows(block)
+
+    def look_at(self, space: Space) -> "Site":
+        """Return what the physical rules need to know to place boxes in a space."""
+        assert self._physics is not None
+        site = self._sites.get(space)
+        if site is None:
+            x1, y1, z1, x2, _, z2 = space
+            site = self._sites[space] = self._physics.look_at(x1, y1, z1, x2, z2)
+        return site
+
+    def place(self, block: Block) -> None:
+        """Add a block that is inside a space and that is allowed there."""
+        box, x, y, z, width, height, depth, columns, layers, rows = block
+        count = columns * layers * rows
+        self.used_volume += count * self._boxes[box].volume
+        if self.weight_left is not None:
+            self.weight_left -= count * self._boxes[box].weight
+        if self._physics is not None:
+            self._physics.place(block)
+            self._sites.clear()
+        self.blocks.append(block)
+        self.spaces = cut(
+            self.spaces,
+            (
+                x,
+                y,
+                z,
+                x + columns * width,
+                y + layers * height,
+                z + rows * depth,
+            ),
+            self._smallest,
+        )
+
+    def to_load(self) -> Load:
+        return Load(
+            self.container,
+            tuple(
+                Placed(
+                    block.box,
+                    block.x + column * block.width,
+                    block.y + layer * block.height,
+                    block.z + row * block.depth,
+                    block.width,
+                    block.height,
+                    block.depth,
+                )
+                for block in self.blocks
+                for layer in range(block.layers)
+                for column in range(block.columns)
+                for row in range(block.rows)
+            ),
+        )
+
+
+def find_blocks(problem: Problem, load: Load) -> list[Block]:
+    """Return blocks with the boxes of a load, in an order in which they can be placed.
+
+    With physics every box is a block, and the lowest ones go first.
+    """
+    if problem.has_physics:
+        return [
+            Block(*placed) for placed in sorted(load.placed, key=lambda p: (p.y, p))
+        ]
+
+    blocks = [Block(*placed) for placed in load.placed]
+    for axis in (3, 1, 2):
+        joined: list[Block] = []
+        for block in blocks:
+            if joined and (both := _join(joined[-1], block, axis)):
+                joined[-1] = both
+            else:
+                joined.append(block)
+        blocks = joined
+    return blocks
+
+
+def _join(first: Block, second: Block, axis: int) -> Block | None:
+    """Return both blocks as one, if the second continues the first along an axis."""
+    if first[0] != second[0] or first[4:7] != second[4:7]:
+        return None
+    for other in (1, 2, 3):
+        if other != axis:
+            if first[other] != second[other] or first[other + 6] != second[other + 6]:
+                return None
+    if first[axis] + first[axis + 6] * first[axis + 3] != second[axis]:
+        return None
+    counts = list(first[7:])
+    counts[axis - 1] += second[axis + 6]
+    return Block(*first[:7], *counts)
+
+
+class _Physics:
+    """What the rules about support and stacking need to know of the placed boxes."""
+
+    __slots__ = (
+        "boxes",
+        "has_limits",
+        "_most",
+        "_placed",
+        "_spare",
+        "_under",
+        "support",
+    )
+
+    def __init__(self, problem: Problem) -> None:
+        self.boxes: tuple[Box, ...] = problem.boxes
+        support = problem.min_support
+        self.support = support.numerator, support.denominator
+        self.has_limits = any(box.max_load is not None for box in problem.boxes)
+        self._placed: list[tuple[int, int, int, int, int, int, int]] = []
+        # For each placed box, the weight that it can still hold, and what it rests on.
+        # Nothing goes directly under a placed box, so what it rests on never changes.
+        self._spare: list[Fraction | None] = []  # None without a limit
+        self._under: list[list[tuple[int, int]]] = []
+        # No more weight than this can go on each one, for itself and for all that is
+        # below: a fraction. It is fast to compare, and it refuses most of the boxes
+        # that are too heavy. Less than this can also be too much, if the weight gets to
+        # a box in several ways, so the others need the complete sum.
+        self._most: list[tuple[int, int] | None] = []
+
+    def look_at(self, x1: int, y: int, z1: int, x2: int, z2: int) -> "Site":
+        """Look at what is under and above a part of a bin that is empty from y up."""
+        tops: list[Top] = []
+        fragile: list[Base] = []
+        above: list[tuple[int, Base]] = []
+        for n, (number, a1, b1, c1, a2, b2, c2) in enumerate(self._placed):
+            if a1 >= x2 or a2 <= x1 or c1 >= z2 or c2 <= z1:
+                continue
+            if b2 > y:
+                above.append((b1, (a1, c1, a2, c2)))
+            elif not self.boxes[number].stackable:
+                fragile.append((a1, c1, a2, c2))
+            elif b2 == y:
+                tops.append((n, a1, c1, a2, c2))
+
+        most_area = sum(
+            (min(a2, x2) - max(a1, x1)) * (min(c2, z2) - max(c1, z1))
+            for _, a1, c1, a2, c2 in tops
+        )
+        # A box shares its weight among those under it, so all of them together hold it.
+        limits = [self._most[n] for n, *_ in tops] if self.has_limits else []
+        most_weight = None
+        if limits and None not in limits:
+            most_weight = sum(
+                (Fraction(*limit) for limit in limits if limit), Fraction(0)
+            )
+        return Site(self, y, tops, fragile, above, most_area, most_weight)
+
+    def can_hold(self, under: list[tuple[int, int]], weight: int) -> bool:
+        """Tell if some boxes, and all that is below, can hold more weight."""
+        area = sum(contact for _, contact in under)
+        for n, contact in under:
+            most = self._most[n]
+            if most is not None and weight * contact * most[1] > most[0] * area:
+                return False
+        for n, load in self._share(under, weight).items():
+            spare = self._spare[n]
+            if spare is not None and load > spare:
+                return False
+        return True
+
+    def place(self, block: Block) -> None:
+        number, x, y, z, width, height, depth, columns, layers, rows = block
+        assert columns == layers == rows == 1
+        if self.has_limits:
+            under = self._find_under(x, y, z, x + width, z + depth)
+            weight = self.boxes[number].weight
+            if under and weight:
+                for n, load in self._share(under, weight).items():
+                    spare = self._spare[n]
+                    if spare is not None:
+                        self._spare[n] = spare - load
+            self._spare.append(self.boxes[number].max_load)
+            self._under.append(under)
+            self._most = self._find_most()
+        self._placed.append((number, x, y, z, x + width, y + height, z + depth))
+
+    def _find_most(self) -> list[tuple[int, int] | None]:
+        found: list[Fraction | None] = []
+        for spare, under in zip(self._spare, self._under, strict=True):
+            most = spare
+            area = sum(contact for _, contact in under)
+            for n, contact in under:  # placed before this one, so already found
+                below = found[n]
+                if below is not None:
+                    limit = below * area / contact
+                    most = limit if most is None else min(most, limit)
+            found.append(most)
+        return [
+            None if most is None else (most.numerator, most.denominator)
+            for most in found
+        ]
+
+    def _find_under(
+        self, x1: int, y: int, z1: int, x2: int, z2: int
+    ) -> list[tuple[int, int]]:
+        """Return the boxes that touch a base from below, and the area of contact."""
+        return [
+            (n, (min(a2, x2) - max(a1, x1)) * (min(c2, z2) - max(c1, z1)))
+            for n, (_, a1, _, c1, a2, b2, c2) in enumerate(self._placed)
+            if b2 == y and a1 < x2 and a2 > x1 and c1 < z2 and c2 > z1
+        ]
+
+    def _share(self, under: list[tuple[int, int]], weight: int) -> dict[int, Fraction]:
+        """Return the part of a weight that gets to each box, down to the floor."""
+        total: dict[int, Fraction] = {}
+        waiting = {}
+        area = sum(contact for _, contact in under)
+        for n, contact in under:
+            waiting[n] = Fraction(weight * contact, area)
+        while waiting:
+            # The highest one: all that it holds has already got to it.
+            n = max(waiting, key=lambda n: (self._placed[n][2], n))
+            load = total[n] = waiting.pop(n)
+            area = sum(contact for _, contact in self._under[n])
+            for below, contact in self._under[n]:
+                part = load * contact / area
+                waiting[below] = waiting.get(below, Fraction(0)) + part
+        return total
+
+
+class Site:
+    """What is under and above an empty space, to try many boxes in it."""
+
+    __slots__ = (
+        "_above",
+        "_fragile",
+        "_most_area",
+        "_most_weight",
+        "_physics",
+        "_tops",
+        "_y",
+    )
+
+    def __init__(
+        self,
+        physics: _Physics,
+        y: int,
+        tops: list[Top],
+        fragile: list[Base],
+        above: list[tuple[int, Base]],
+        most_area: int,
+        most_weight: Fraction | None,
+    ) -> None:
+        self._physics = physics
+        self._y = y
+        self._tops = tops
+        self._fragile = fragile  # nothing can be above these
+        self._above = above  # where each one starts, and its base
+        self._most_area = most_area  # that can support a box
+        self._most_weight = most_weight  # that it can hold, None without a limit
+
+    @property
+    def neighbours(self) -> int:
+        """How many boxes there are to compare with."""
+        return len(self._tops) + len(self._fragile) + len(self._above)
+
+    @property
+    def can_support(self) -> bool:
+        """Tell if there is any place for a box, whatever it is."""
+        return not self._y or not self._physics.support[0] or self._most_area > 0
+
+    def is_possible(self, block: Block) -> bool:
+        """Tell if a box could be allowed somewhere in the space. It is very fast."""
+        if self._y:
+            support, unit = self._physics.support
+            if self._most_area * unit < support * block.width * block.depth:
+                return False
+        most = self._most_weight
+        # A box that can float is held by nothing, so then its weight says nothing.
+        if most is not None and self._physics.support[0]:
+            return self._physics.boxes[block.box].weight <= most
+        return True
+
+    def allows(self, block: Block) -> bool:
+        """Tell if the rules accept a box, which has to be on the floor of the space."""
+        number, x, _, z, width, height, depth, *_ = block
+        x2, z2 = x + width, z + depth
+        physics = self._physics
+        box = physics.boxes[number]
+        for a1, c1, a2, c2 in self._fragile:
+            if a1 < x2 and a2 > x and c1 < z2 and c2 > z:
+                return False
+        if self._above and (physics.has_limits or not box.stackable):
+            top = self._y + height
+            for start, (a1, c1, a2, c2) in self._above:
+                if a1 < x2 and a2 > x and c1 < z2 and c2 > z:
+                    # What is above and has no support would rest on this box.
+                    if not box.stackable or start == top:
+                        return False
+
+        if not self._y:
+            return True
+        contact = 0
+        under: list[tuple[int, int]] = []
+        for n, a1, c1, a2, c2 in self._tops:
+            if a1 < x2 and a2 > x and c1 < z2 and c2 > z:
+                area = (min(a2, x2) - max(a1, x)) * (min(c2, z2) - max(c1, z))
+                contact += area
+                under.append((n, area))
+        support, unit = physics.support
+        if contact * unit < support * width * depth:
+            return False
+        if not physics.has_limits or not under or not box.weight:
+            return True
+        return physics.can_hold(under, box.weight)
+
+    def find_spots(self, space: Space, block: Block) -> Iterator[tuple[int, int]]:
+        """Return other places (x, z) in the space where a box could be allowed.
+
+        They are the corners of the space, and those of the boxes that are right
+        under it when a box needs support.
+        """
+        x1, _, z1, x2, _, z2 = space
+        last_x, last_z = x2 - block.width, z2 - block.depth
+        seen = {(block.x, block.z)}
+        for x in (x1, last_x):
+            for z in (z1, last_z):
+                if (x, z) not in seen:
+                    seen.add((x, z))
+                    yield x, z
+
+        if self._physics.support[0]:
+            for _, a1, c1, a2, c2 in self._tops:
+                for x in (a1, a2 - block.width):
+                    for z in (c1, c2 - block.depth):
+                        if x1 <= x <= last_x and z1 <= z <= last_z:
+                            if (x, z) not in seen:
+                                seen.add((x, z))
+                                yield x, z

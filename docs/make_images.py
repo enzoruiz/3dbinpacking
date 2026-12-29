@@ -1,0 +1,107 @@
+"""Take the pictures of README.md from the page of example.py. It needs Chrome.
+
+python docs/make_images.py
+"""
+
+import io
+import runpy
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+DOCS = Path(__file__).parent
+sys.path.insert(0, str(DOCS.parent / "tests"))
+
+from browser import Browser  # noqa: E402
+
+STAGE = (
+    "(() => { const r = document.querySelector('#stage').getBoundingClientRect();"
+    "return [r.left, r.top, r.right, r.bottom]; })()"
+)
+
+
+def take(browser: Browser, area: list[float] | None = None) -> Image.Image:
+    path = DOCS / "photo.png"
+    browser.photo(path)
+    photo = Image.open(io.BytesIO(path.read_bytes())).convert("RGB")
+    path.unlink()
+    return photo.crop([round(side) for side in area]) if area else photo
+
+
+def save(photo: Image.Image, name: str) -> None:
+    colors = photo.quantize(128, dither=Image.Dither.NONE)
+    colors.save(DOCS / name, optimize=True)
+
+
+def main() -> None:
+    result = runpy.run_path(str(DOCS.parent / "example.py"))["result"]
+    page = result.to_html()
+    browser = Browser()
+    try:
+        browser.open(page, "#bin=2", width=1280, height=780)
+        save(take(browser), "page.png")
+
+        size = {"width": 1180, "height": 640}
+        shoes = 1 + next(
+            n
+            for n, placement in enumerate(result.bins[1].placements)
+            if placement.item.name == "Shoes"
+        )
+        for name, address in (
+            ("find-item.png", f"#bin=2&item={shoes}"),
+            ("from-the-top.png", "#bin=2&view=top"),
+        ):
+            browser.open(page, address, **size)
+            browser.run("document.querySelector('#help').hidden = true")
+            browser.wait()
+            save(take(browser, browser.run(STAGE)), name)
+
+        browser.open(page, "#bin=2&step=0", **size)
+        # The picture has no buttons, because in a picture they do nothing.
+        browser.run(
+            "for (const id of ['help', 'views', 'zoom'])"
+            "document.querySelector('#' + id).hidden = true"
+        )
+        left, top, right, bottom = browser.run(STAGE)
+        area = [left, top + 60, right, bottom - 40]
+        frames, times = [], []
+
+        def add(time: int) -> None:
+            frames.append(take(browser, area))
+            times.append(time)
+
+        browser.wait()
+        add(500)
+        for _ in result.bins[1].placements:
+            browser.run("document.querySelector('#more').click()")
+            browser.wait()
+            add(280)
+        # From the page, so that the view does not show that it has the focus.
+        turn = (
+            "document.querySelector('#view')"
+            ".dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft'}))"
+        )
+        for _ in range(52):  # once around
+            browser.run(turn)
+            browser.wait()
+            add(70)
+        times[-1] = 1200
+        first = frames[-1].quantize(96, dither=Image.Dither.NONE)
+        images = [
+            frame.quantize(palette=first, dither=Image.Dither.NONE) for frame in frames
+        ]
+        images[0].save(
+            DOCS / "step-by-step.gif",
+            save_all=True,
+            append_images=images[1:],
+            duration=times,
+            loop=0,
+            optimize=True,
+        )
+    finally:
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()
