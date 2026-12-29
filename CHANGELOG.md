@@ -2,9 +2,9 @@
 
 A short summary of what each version brings. Newest first.
 
-## 2.1.0 (unreleased)
+## 2.1.0 (2026-12-29)
 
-Code for 2.0 works as it is.
+Describe the real bin and the real rules: what is already inside, shelves, and what goes together. Code for 2.0 works as it is, with the same results.
 
 - **New:** pack around what is already in a bin with `Bin(..., fixed=[Placement(item, position)])`. It replaces `put_item()` of 1.x (#73).
 - **New:** put shelves in a bin with `shelves=[Shelf(height, thickness, max_weight)]`, and keep a part empty with `blocked=[Space(position, size)]` (#38, #74).

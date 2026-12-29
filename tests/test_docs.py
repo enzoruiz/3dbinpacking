@@ -6,6 +6,7 @@ the block before it prints. Code for 1.x is marked "python 1.x" and does not run
 
 import re
 import runpy
+import tomllib
 from pathlib import Path
 
 import matplotlib
@@ -61,6 +62,15 @@ def test_the_order_of_the_readme_is_the_one_of_the_example():
     example = (ROOT / "example.py").read_text(encoding="utf-8")
     order = example[example.index("from pathlib") : example.index("if __name__")]
     assert order.strip() in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_the_readme_and_the_changelog_have_the_version():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = project["project"]["version"]
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert re.findall(r"/badge/pypi-v([\d.]+)-", readme) == [version]
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert re.findall(r"^## (\S+) \(", changelog, re.MULTILINE)[0] == version
 
 
 def test_the_pictures_of_the_readme_exist():
