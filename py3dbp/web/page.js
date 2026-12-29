@@ -560,18 +560,24 @@
     target.size = numbers.length / each;
   }
 
-  function sendBoxes() {
-    const [opaque, open] = [[], []];
+  /** Return the boxes to draw, and how each one looks. */
+  function listBoxes() {
     const last = step < boxes.length && selected < 0 ? step - 1 : -1;
-    boxes.forEach((box, n) => {
-      if (!isShown(n)) return;
-      const color = getColor(bin.items[n][0]);
+    return boxes.flatMap((box, n) => {
+      if (!isShown(n)) return [];
       const stands = n === selected || n === last;
       const isClear = !stands && (seeThrough || selected >= 0);
+      const alpha = !isClear ? 1 : selected >= 0 ? 0.07 : 0.16;
       const mark = stands || n === hovered ? 1 : 0;
-      if (isClear) addBox(open, box, color, selected >= 0 ? 0.07 : 0.16, mark);
-      else addBox(opaque, box, color, 1, mark);
+      return [{ box, color: getColor(bin.items[n][0]), alpha, mark }];
     });
+  }
+
+  function sendBoxes() {
+    const [opaque, open] = [[], []];
+    for (const { box, color, alpha, mark } of listBoxes()) {
+      addBox(alpha < 1 ? open : opaque, box, color, alpha, mark);
+    }
     send(solid, opaque, 15);
     send(clear, open, 15);
 
@@ -619,8 +625,12 @@
     isWaiting = false;
     if (!bin) return;
     if (trip) followTrip(now);
-    const matrix = getMatrix(getCamera());
-    if (gl && !gl.isContextLost()) {
+    const view = getCamera();
+    const matrix = getMatrix(view);
+    if (pen) {
+      paint(matrix, view);
+      placeLabels(matrix);
+    } else if (gl && !gl.isContextLost()) {
       const density = window.devicePixelRatio || 1;
       const width = Math.max(1, Math.round(stage.clientWidth * density));
       const height = Math.max(1, Math.round(stage.clientHeight * density));
@@ -662,6 +672,163 @@
       placeLabels(matrix);
     }
     if (trip) draw();
+  }
+
+  // The same drawing without WebGL, which many browsers do not have: it is off, or the
+  // graphics card is not good enough. It paints each point, and keeps how near it is.
+
+  const MOST_POINTS = 1.4e6; // on large screens it is less sharp, but it still moves well
+  let pen = null; // only without WebGL
+  let picture = null;
+  let nearness = null;
+
+  function paint(matrix, view) {
+    const [across, down] = [stage.clientWidth || 1, stage.clientHeight || 1];
+    const sharp = Math.min(devicePixelRatio || 1, Math.sqrt(MOST_POINTS / across / down));
+    const width = Math.max(1, Math.round(across * sharp));
+    const height = Math.max(1, Math.round(down * sharp));
+    if (!picture || canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      picture = pen.createImageData(width, height);
+      nearness = new Float32Array(width * height);
+    }
+    const points = picture.data;
+    const toByte = (color) => color.map((value) => value * 255);
+    const back = toByte(readColor("--back"));
+    new Uint32Array(points.buffer).fill(
+      new Uint32Array(new Uint8Array([...back.map(Math.round), 255]).buffer)[0],
+    );
+    nearness.fill(0);
+
+    /** Return where a point is on the picture, and how near. Behind the camera, null. */
+    const project = (x, y, z) => {
+      const far = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
+      if (far < 0.02) return null;
+      const a = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12];
+      const b = matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13];
+      return [((a / far + 1) / 2) * width, ((1 - b / far) / 2) * height, 1 / far];
+    };
+
+    /** Paint a side, with its four corners in order. An ink is the color of its edge. */
+    const paintSide = (corners, color, alpha, ink, thick) => {
+      if (corners.includes(null)) return;
+      const [p, q, , s] = corners;
+      const area = (q[0] - p[0]) * (s[1] - p[1]) - (q[1] - p[1]) * (s[0] - p[0]);
+      if (Math.abs(area) < 1e-3) return;
+      const sign = Math.sign(area);
+      // How far a point is from each edge, inside: a * x + b * y + c.
+      const edges = corners.map((from, n) => {
+        const to = corners[(n + 1) % 4];
+        const [x, y] = [to[0] - from[0], to[1] - from[1]];
+        const long = (Math.hypot(x, y) || 1) * sign;
+        return [-y / long, x / long, (y * from[0] - x * from[1]) / long];
+      });
+      const [[a0, b0, c0], [a1, b1, c1], [a2, b2, c2], [a3, b3, c3]] = edges;
+      const [across1, across2] = [corners[2], corners[3]].map(
+        ([x, y], n) => edges[n][0] * x + edges[n][1] * y + edges[n][2],
+      );
+      const line = Math.min(thick * sharp, 0.16 * Math.min(across1, across2));
+      const edgeAlpha = Math.max(alpha, thick > 2 ? 1 : 0.42);
+      // The nearness changes evenly along the picture.
+      const nearX = ((q[2] - p[2]) * (s[1] - p[1]) - (s[2] - p[2]) * (q[1] - p[1])) / area;
+      const nearY = ((s[2] - p[2]) * (q[0] - p[0]) - (q[2] - p[2]) * (s[0] - p[0])) / area;
+      const nearC = p[2] - nearX * p[0] - nearY * p[1];
+
+      const tops = corners.map((corner) => corner[1]);
+      const first = Math.max(0, Math.ceil(Math.min(...tops) - 0.5));
+      const last = Math.min(height - 1, Math.floor(Math.max(...tops) - 0.5));
+      for (let row = first; row <= last; row++) {
+        const y = row + 0.5;
+        let [low, high] = [0, width];
+        for (const [a, b, c] of edges) {
+          const rest = b * y + c;
+          if (a > 1e-12) low = Math.max(low, -rest / a);
+          else if (a < -1e-12) high = Math.min(high, -rest / a);
+          else if (rest < 0) high = -1;
+        }
+        const end = Math.min(width - 1, Math.floor(high - 0.5));
+        for (let column = Math.max(0, Math.ceil(low - 0.5)); column <= end; column++) {
+          const x = column + 0.5;
+          const at = row * width + column;
+          const near = nearX * x + nearY * y + nearC;
+          if (near <= nearness[at]) continue;
+          const gap = Math.min(
+            a0 * x + b0 * y + c0,
+            a1 * x + b1 * y + c1,
+            a2 * x + b2 * y + c2,
+            a3 * x + b3 * y + c3,
+          );
+          const inked = Math.max(0, Math.min(1, (line + 0.6 - gap) / 1.2));
+          const cover = alpha + (edgeAlpha - alpha) * inked;
+          const byte = at * 4;
+          for (let n = 0; n < 3; n++) {
+            const tone = color[n] + (ink[n] - color[n]) * inked;
+            points[byte + n] += (tone - points[byte + n]) * cover;
+          }
+          if (alpha === 1) nearness[at] = near;
+        }
+      }
+    };
+
+    const paintLine = (from, to, color) => {
+      if (!from || !to) return;
+      const steps = Math.ceil(Math.max(Math.abs(to[0] - from[0]), Math.abs(to[1] - from[1])));
+      for (let n = 0; n <= Math.min(steps, 4 * (width + height)); n++) {
+        const [x, y, near] = from.map((value, axis) => value + ((to[axis] - value) * n) / steps);
+        const [column, row] = [Math.floor(x), Math.floor(y)];
+        if (!(column >= 0 && column < width && row >= 0 && row < height)) continue;
+        const at = row * width + column;
+        if (near > nearness[at]) for (let k = 0; k < 3; k++) points[at * 4 + k] = color[k];
+      }
+    };
+
+    const [edge, accent] = [toByte(readColor("--edge")), toByte(readColor("--mark"))];
+    const paintBox = ({ box, color, alpha, mark }) => {
+      for (let axis = 0; axis < 3; axis++) {
+        const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+        for (const end of [0, 1]) {
+          const place = box[axis + 3 * end];
+          const isInFront = end ? view.eye[axis] > place : view.eye[axis] < place;
+          if (alpha === 1 && !isInFront) continue;
+          const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([i, j]) => {
+            const corner = [];
+            corner[axis] = place;
+            corner[u] = box[u + 3 * i];
+            corner[v] = box[v + 3 * j];
+            return project(...corner);
+          });
+          const light = 0.8 + (axis === 1 ? (end ? 0.2 : -0.2) : 0) + (axis === 2 ? 0.08 : 0);
+          const tone = color.map((value) => value * 255 * light);
+          const ink = mark ? accent : tone.map((value, n) => value + (edge[n] - value) * 0.8);
+          paintSide(corners, tone, alpha, ink, mark ? 3.5 : 1.3);
+        }
+      }
+    };
+
+    const [w, h, d] = room;
+    const out = 0.002;
+    const floor = toByte(readColor("--floor"));
+    const ground = [[0, 0], [w, 0], [w, d], [0, d]].map(([x, z]) => project(x, -out, z));
+    paintSide(ground, floor, 1, floor, 0);
+
+    const list = listBoxes();
+    list.filter(({ alpha }) => alpha === 1).forEach(paintBox);
+    const frameColor = toByte(readColor("--frame"));
+    for (let axis = 0; axis < 3; axis++) {
+      for (const [i, j] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+        const ends = [0, 1].map((end) => {
+          const corner = [];
+          corner[axis] = end;
+          corner[(axis + 1) % 3] = i;
+          corner[(axis + 2) % 3] = j;
+          return project(...corner.map((one, n) => (one ? [w, h, d][n] + out : -out)));
+        });
+        paintLine(...ends, frameColor);
+      }
+    }
+    list.filter(({ alpha }) => alpha < 1).forEach(paintBox);
+    pen.putImageData(picture, 0, 0);
   }
 
   function draw() {
@@ -890,9 +1057,9 @@
 
   if (!fillPage()) return;
   gl = canvas.getContext("webgl2", { antialias: true, premultipliedAlpha: true });
-  if (gl) {
-    startDrawing();
-  } else {
+  if (gl) startDrawing();
+  else pen = canvas.getContext("2d");
+  if (!gl && !pen) {
     get("no-view").hidden = false;
     for (const id of ["view", "labels", "views", "zoom", "help"]) get(id).hidden = true;
   }

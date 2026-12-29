@@ -179,9 +179,13 @@ needs_chrome = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def browser():
-    browser = Browser()
+@pytest.fixture(scope="module", params=["webgl", "without webgl"])
+def browser(request):
+    """Many browsers have no WebGL, and there the page has to do the same."""
+    options = ["--disable-3d-apis"] if request.param == "without webgl" else []
+    browser = Browser(*options)
+    has_webgl = "!!document.createElement('canvas').getContext('webgl2')"
+    assert browser.run(has_webgl) == (not options)
     yield browser
     browser.close()
 
@@ -586,13 +590,34 @@ def test_a_narrow_screen(browser):
 
 
 @needs_chrome
-def test_without_webgl_the_lists_still_work():
-    browser = Browser("--disable-3d-apis")
-    try:
-        browser.open(SCENE.to_html())
-        text = "This browser cannot show the 3D view. The list below has all the data."
-        assert browser.text("#no-view") == text
-        browser.press("#item-list li:nth-child(2) button")
-        assert browser.text("#selected-title") == "2. front"
-    finally:
-        browser.close()
+def test_without_any_drawing_the_lists_still_work(browser):
+    page = SCENE.to_html()
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        source="if (location.search === '?off')"
+        "HTMLCanvasElement.prototype.getContext = () => null",
+    )
+    browser.open(page, "?off")
+    text = "This browser cannot show the 3D view. The list below has all the data."
+    assert browser.text("#no-view") == text
+    browser.press("#item-list li:nth-child(2) button")
+    assert browser.text("#selected-title") == "2. front"
+
+
+@needs_chrome
+def test_both_ways_to_draw_give_the_same(tmp_path):
+    result = make_result([SCENE, OTHER])
+    photos = []
+    for options in ([], ["--disable-3d-apis"]):
+        browser = Browser(*options)
+        try:
+            taken = []
+            for address in ("", "#item=1", "#step=2", "#view=top", "#view=side&item=3"):
+                browser.open(result.to_html(), address)
+                taken.append(take_photo(browser, tmp_path))
+            photos.append(taken)
+        finally:
+            browser.close()
+    for one, other in zip(*photos, strict=True):
+        different = abs(one - other).max(axis=2) > 0.1
+        assert different.mean() < 0.01  # only some points of the edges
