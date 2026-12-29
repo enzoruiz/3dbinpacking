@@ -429,3 +429,68 @@ def test_a_result_cannot_beat_its_own_bounds():
     assert find_problems(exact) == []
     assert find_problems(cheap) == ["it costs less than its bound of 2"]
     assert find_problems(large) == ["it places more volume than its bound of 0.5"]
+
+
+# Fixed items follow the same rules, except the support.
+
+
+def pack_around(fixed, *placements, **options):
+    return pack(*placements, bin=Bin("bin", 4, 4, 4, fixed=fixed, **options))
+
+
+def test_a_new_item_that_overlaps_a_fixed_one():
+    packed = pack_around([place(Item("big", 2, 2, 2), 0, 0, 0)], place(CUBE, 1, 1, 1))
+    assert find_bin_problems(packed) == ["big at (0, 0, 0) overlaps cube at (1, 1, 1)"]
+
+
+def test_the_weight_of_the_fixed_items_counts():
+    heavy = Item("heavy", 1, 1, 1, 2)
+    fixed = [place(heavy, 0, 0, 0)]
+    packed = pack_around(fixed, place(heavy, 1, 0, 0), max_weight=3)
+    assert find_bin_problems(packed) == ["the items weigh more than the limit of 3"]
+
+
+def test_a_new_item_above_a_fixed_one_that_is_not_stackable():
+    vase = Item("vase", 1, 1, 1, stackable=False)
+    packed = pack_around([place(vase, 0, 0, 0)], place(CUBE, 0, 3, 0))
+    assert find_bin_problems(packed) == [
+        "cube at (0, 3, 0) is above vase at (0, 0, 0), which is not stackable"
+    ]
+
+
+def test_a_fixed_item_above_a_new_one_that_is_not_stackable():
+    vase = Item("vase", 1, 1, 1, stackable=False)
+    packed = pack_around([place(CUBE, 0, 3, 0)], place(vase, 0, 0, 0))
+    assert find_bin_problems(packed) == [
+        "cube at (0, 3, 0) is above vase at (0, 0, 0), which is not stackable"
+    ]
+
+
+def test_the_weight_on_a_fixed_item_goes_down_through_the_others():
+    weak = Item("weak", 1, 1, 1, max_weight_on_top=3)
+    middle = Item("middle", 1, 1, 1, 2)
+    fixed = [place(weak, 0, 0, 0), place(middle, 0, 1, 0)]
+
+    def add(weight):
+        return pack_around(fixed, place(Item("new", 1, 1, 1, weight), 0, 2, 0))
+
+    assert find_bin_problems(add(1)) == []
+    assert find_bin_problems(add("1.1")) == [
+        "weak at (0, 0, 0) holds more weight than its limit of 3"
+    ]
+
+
+def test_a_fixed_item_can_float_but_the_new_ones_need_support():
+    fixed = [place(CUBE, 0, 2, 0)]
+    assert find_bin_problems(pack_around(fixed, place(CUBE, 0, 3, 0)), 1) == []
+    assert find_bin_problems(pack_around(fixed, place(CUBE, 1, 3, 0)), 1) == [
+        "cube at (1, 3, 0) has less support than 1.0"
+    ]
+
+
+def test_a_fixed_item_is_not_a_given_one():
+    packed = pack_around([place(CUBE, 0, 0, 0)], place(CUBE, 1, 0, 0))
+    assert find_problems(make_result(packed, items=[CUBE])) == []
+    assert find_problems(make_result(pack_around([place(CUBE, 0, 0, 0)]))) == [
+        "bin 1 (bin): it is used, but it has no items"
+    ]

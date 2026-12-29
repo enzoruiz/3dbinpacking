@@ -1,6 +1,7 @@
 """The state of one container while it is filled."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from copy import copy
 from fractions import Fraction
 from typing import NamedTuple
 
@@ -55,17 +56,25 @@ class Loading:
     )
 
     def __init__(
-        self, problem: Problem, container: int, smallest: Size = (1, 1, 1)
+        self,
+        problem: Problem,
+        container: int,
+        smallest: Size = (1, 1, 1),
+        physics: "Physics | None" = None,
     ) -> None:
+        """physics is what is already known of the empty container, to save time."""
         kind = problem.containers[container]
         self.container = container
         self.size = kind.size
-        self.spaces: list[Space] = [(0, 0, 0, *kind.size)]
+        self.spaces: list[Space] = list(kind.spaces)
         self.used_volume = 0
         self.weight_left = kind.max_weight  # None without a limit
         self.blocks: list[Block] = []
         self._smallest = smallest
-        self._physics = _Physics(problem) if problem.has_physics else None
+        self._physics: Physics | None = None
+        if problem.has_physics:
+            physics = physics or Physics(problem, kind.fixed)
+            self._physics = physics.copy()
         self._boxes = problem.boxes
         self._sites: dict[Space, Site] = {}  # until the next block
 
@@ -168,7 +177,7 @@ def _join(first: Block, second: Block, axis: int) -> Block | None:
     return Block(*first[:7], *counts)
 
 
-class _Physics:
+class Physics:
     """What the rules about support and stacking need to know of the placed boxes."""
 
     __slots__ = (
@@ -181,14 +190,15 @@ class _Physics:
         "support",
     )
 
-    def __init__(self, problem: Problem) -> None:
-        self.boxes: tuple[Box, ...] = problem.boxes
+    def __init__(self, problem: Problem, fixed: Iterable[Placed] = ()) -> None:
+        self.boxes: tuple[Box, ...] = problem.all_boxes
         support = problem.min_support
         self.support = support.numerator, support.denominator
-        self.has_limits = any(box.max_load is not None for box in problem.boxes)
+        self.has_limits = any(box.max_load is not None for box in self.boxes)
         self._placed: list[tuple[int, int, int, int, int, int, int]] = []
         # For each placed box, the weight that it can still hold, and what it rests on.
-        # Nothing goes directly under a placed box, so what it rests on never changes.
+        # With limits, nothing goes directly under a placed box. So what it rests on
+        # never changes.
         self._spare: list[Fraction | None] = []  # None without a limit
         self._under: list[list[tuple[int, int]]] = []
         # No more weight than this can go on each one, for itself and for all that is
@@ -196,6 +206,16 @@ class _Physics:
         # that are too heavy. Less than this can also be too much, if the weight gets to
         # a box in several ways, so the others need the complete sum.
         self._most: list[tuple[int, int] | None] = []
+        for placed in fixed:
+            self.place(Block(*placed))
+
+    def copy(self) -> "Physics":
+        new = copy(self)
+        new._placed = self._placed.copy()
+        new._spare = self._spare.copy()
+        new._under = self._under.copy()  # its lists never change
+        new._most = self._most.copy()
+        return new
 
     def look_at(self, x1: int, y: int, z1: int, x2: int, z2: int) -> "Site":
         """Look at what is under and above a part of a bin that is empty from y up."""
@@ -244,31 +264,35 @@ class _Physics:
         if self.has_limits:
             under = self._find_under(x, y, z, x + width, z + depth)
             weight = self.boxes[number].weight
+            changed = set()
             if under and weight:
                 for n, load in self._share(under, weight).items():
                     spare = self._spare[n]
                     if spare is not None:
                         self._spare[n] = spare - load
+                        changed.add(n)
             self._spare.append(self.boxes[number].max_load)
             self._under.append(under)
-            self._most = self._find_most()
+            self._update_most(changed)
         self._placed.append((number, x, y, z, x + width, y + height, z + depth))
 
-    def _find_most(self) -> list[tuple[int, int] | None]:
-        found: list[Fraction | None] = []
-        for spare, under in zip(self._spare, self._under, strict=True):
-            most = spare
+    def _update_most(self, changed: set[int]) -> None:
+        """Find it for the last box, and again for the changed ones and those above."""
+        last = len(self._most)
+        self._most.append(None)
+        for n, under in enumerate(self._under):  # each one after those under it
+            if n != last and n not in changed:
+                if not any(below in changed for below, _ in under):
+                    continue
+            most = self._spare[n]
             area = sum(contact for _, contact in under)
-            for n, contact in under:  # placed before this one, so already found
-                below = found[n]
+            for m, contact in under:
+                below = self._most[m]
                 if below is not None:
-                    limit = below * area / contact
+                    limit = Fraction(below[0] * area, below[1] * contact)
                     most = limit if most is None else min(most, limit)
-            found.append(most)
-        return [
-            None if most is None else (most.numerator, most.denominator)
-            for most in found
-        ]
+            self._most[n] = None if most is None else most.as_integer_ratio()
+            changed.add(n)
 
     def _find_under(
         self, x1: int, y: int, z1: int, x2: int, z2: int
@@ -313,7 +337,7 @@ class Site:
 
     def __init__(
         self,
-        physics: _Physics,
+        physics: Physics,
         y: int,
         tops: list[Top],
         fragile: list[Base],

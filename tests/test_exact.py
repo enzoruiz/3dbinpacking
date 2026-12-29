@@ -59,7 +59,7 @@ def check_plan(problem: Problem, plan: Plan) -> None:
         check_packing(sizes, container.size, [tuple(p[1:]) for p in load.placed])
         weight = sum(problem.boxes[p.box].weight for p in load.placed)
         assert container.max_weight is None or weight <= container.max_weight
-        assert follows_rules(problem, load.placed)
+        assert follows_rules(problem, load.placed, container.fixed)
 
 
 class Answer:

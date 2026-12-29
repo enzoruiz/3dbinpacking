@@ -11,7 +11,7 @@ from functools import cache, lru_cache
 from itertools import product
 from random import Random
 
-from py3dbp.models import UPRIGHT_ROTATIONS, Bin, Goal, Item, Rotation
+from py3dbp.models import UPRIGHT_ROTATIONS, Bin, Goal, Item, Placement, Rotation
 
 Cell = tuple[int, int, int]
 Cells = frozenset[Cell]
@@ -56,6 +56,32 @@ def make_random_case(
     return items, bins, goal, Fraction(support)
 
 
+def add_fixed_items(rng: Random, bin: Bin, with_rules: bool) -> Bin:
+    """Return the same bin with some items that are already inside, or without any."""
+    fixed: list[Placement] = []
+    for n in range(rng.randint(0, 3)):
+        item = Item(
+            f"fixed-{n}",
+            *(rng.randint(1, 2) for _ in range(3)),
+            weight=rng.choice((0, 0, 1, 2)),
+            stackable=not with_rules or rng.random() < 0.8,
+            max_weight_on_top=rng.choice((None, None, 1, 3)) if with_rules else None,
+        )
+        position = [rng.randint(0, int(side) - 1) for side in bin.size]
+        try:
+            bin = Bin(
+                bin.name,
+                *bin.size,
+                bin.max_weight,
+                cost=bin.cost,
+                fixed=[*fixed, Placement(item, position, rng.choice(tuple(Rotation)))],
+            )
+        except ValueError:  # it does not fit there
+            continue
+        fixed = list(bin.fixed)
+    return bin
+
+
 def solve(
     items: Sequence[Item],
     bins: Sequence[Bin],
@@ -65,18 +91,24 @@ def solve(
     """Return the lowest cost for each volume that can be placed."""
 
     @cache
-    def fits(numbers: tuple[int, ...], size: Cell, max_weight: int | None) -> bool:
+    def fits(numbers: tuple[int, ...], bin: Bin) -> bool:
         chosen = [items[n] for n in numbers]
-        if max_weight is not None and sum(i.weight for i in chosen) > max_weight:
+        inside = [placement.item for placement in bin.fixed]
+        taken = [get_cells(placement) for placement in bin.fixed]
+        size = int(bin.width), int(bin.height), int(bin.depth)
+        everything = chosen + inside
+        weight = sum(item.weight for item in everything)
+        if bin.max_weight is not None and weight > bin.max_weight:
             return False
         if min_support or any(
-            not item.stackable or item.max_weight_on_top is not None for item in chosen
+            not item.stackable or item.max_weight_on_top is not None
+            for item in everything
         ):
             return any(
-                follows_rules(chosen, places, min_support)
-                for places in try_all(chosen, size)
+                follows_rules(everything, places + taken, min_support, len(chosen))
+                for places in try_all(chosen, size, taken)
             )
-        return can_fill(chosen, size)
+        return can_fill(chosen, size, taken)
 
     lowest: dict[int, int] = {}
     # Each item goes to one of the bins, or stays out (None).
@@ -95,13 +127,23 @@ def solve(
         if all(
             fits(
                 tuple(i for i, chosen in enumerate(choice) if chosen == n),
-                tuple(int(side) for side in bins[n].size),
-                None if bins[n].max_weight is None else int(bins[n].max_weight),
+                bins[n],
             )
             for n in used
         ):
             lowest[volume] = cost
     return lowest
+
+
+def get_cells(placement: Placement) -> Cells:
+    return frozenset(
+        product(
+            *(
+                range(int(start), int(start + side))
+                for start, side in zip(placement.position, placement.size, strict=True)
+            )
+        )
+    )
 
 
 @lru_cache(maxsize=100)
@@ -123,13 +165,15 @@ def get_places(item: Item, size: Cell) -> tuple[Cells, ...]:
     return tuple(sorted(places, key=sorted))
 
 
-def can_fill(items: Sequence[Item], size: Cell) -> bool:
+def can_fill(items: Sequence[Item], size: Cell, fixed: Sequence[Cells] = ()) -> bool:
     """Tell if the items fit. It keeps only the way that it is trying.
 
     Each cell is one bit of a number, to check fast if two items overlap.
     """
     bits = {cell: 1 << n for n, cell in enumerate(product(*map(range, size)))}
-    if sum(int(item.volume) for item in items) > len(bits):
+    taken_at_first = sum(bits[cell] for cells in fixed for cell in cells)
+    free = len(bits) - taken_at_first.bit_count()
+    if sum(int(item.volume) for item in items) > free:
         return False
     options = [
         [sum(bits[cell] for cell in place) for place in get_places(item, size)]
@@ -142,22 +186,28 @@ def can_fill(items: Sequence[Item], size: Cell) -> bool:
             for place in options[n]
         )
 
-    return place_from(0, 0)
+    return place_from(0, taken_at_first)
 
 
-def try_all(items: Sequence[Item], size: Cell) -> Iterator[list[Cells]]:
+def try_all(
+    items: Sequence[Item], size: Cell, fixed: Sequence[Cells] = ()
+) -> Iterator[list[Cells]]:
     if not items:
         yield []
         return
-    for places in try_all(items[:-1], size):
+    for places in try_all(items[:-1], size, fixed):
         for place in get_places(items[-1], size):
-            if not any(place & other for other in places):
+            if not any(place & other for other in (*places, *fixed)):
                 yield [*places, place]
 
 
 def follows_rules(
-    items: Sequence[Item], places: Sequence[Cells], min_support: Fraction
+    items: Sequence[Item],
+    places: Sequence[Cells],
+    min_support: Fraction,
+    first_fixed: int,
 ) -> bool:
+    """Tell if the rules accept some items. The last ones are fixed: they can float."""
     owner = {cell: n for n, cells in enumerate(places) for cell in cells}
     held = [Fraction(0)] * len(items)
 
@@ -181,7 +231,7 @@ def follows_rules(
             owner[x, floor - 1, z] for x, z in base if (x, floor - 1, z) in owner
         )
         touching = sum(below.values())
-        if Fraction(touching, len(base)) < min_support:
+        if n < first_fixed and Fraction(touching, len(base)) < min_support:
             return False
         for other, cells in below.items():
             weight = Fraction(item.weight) + held[n]

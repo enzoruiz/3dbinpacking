@@ -34,6 +34,7 @@ MOST_ATTEMPTS = 20
 
 Counts = tuple[int, ...]  # how many of each kind of box, or of container
 Content = tuple[int, ...]  # the boxes in one container, in the order of the search
+Place = tuple[Size, tuple[Placed, ...]]  # the size of a container and what is fixed
 
 
 def search(
@@ -74,8 +75,8 @@ class _Search:
         self.kept = 0  # see MOST_KEPT
 
         # Each group of boxes is looked at once for each size of container.
-        self.packable: dict[tuple[Size, tuple[tuple[Size, ...], ...]], bool] = {}
-        self.packings: dict[tuple[Size, Content], tuple[Placed, ...] | None] = {}
+        self.packable: dict[tuple[Place, tuple[tuple[Size, ...], ...]], bool] = {}
+        self.packings: dict[tuple[Place, Content], tuple[Placed, ...] | None] = {}
         for load in plan:
             self._remember(load)
 
@@ -94,9 +95,9 @@ class _Search:
         """Keep a load of the given plan, to not look for it again."""
         placed = sorted(load.placed, key=lambda p: self.order.index(p.box))
         content = tuple(p.box for p in placed)
-        size, boxes = self._get_key(load.container, content)
-        self.packable[size, boxes] = True
-        self.packings[size, content] = tuple(placed)
+        place, boxes = self._get_key(load.container, content)
+        self.packable[place, boxes] = True
+        self.packings[place, content] = tuple(placed)
 
     # Volume
 
@@ -259,54 +260,62 @@ class _Search:
         """Tell if the boxes fit in a container, without physical rules."""
         key = self._get_key(kind, content)
         if key not in self.packable:
-            size, boxes = key
-            spots = next(find_packings(boxes, size, self.budget), None)
+            place, boxes = key
+            spots = next(self._find_packings(place, boxes), None)
             self._keep(len(boxes) + 10)
             self.packable[key] = spots is not None
             if spots is not None:
-                placed = self._follow_rules(content, spots)
+                placed = self._follow_rules(place, content, spots)
                 if placed is not None:
-                    self._keep_packing(size, content, placed)
+                    self._keep_packing(place, content, placed)
         return self.packable[key]
 
     def get_packing(self, kind: int, content: Content) -> tuple[Placed, ...] | None:
         """Return the boxes in a container, following the rules, or None if unknown."""
-        size, boxes = self._get_key(kind, content)
-        if (size, content) not in self.packings:
+        place, boxes = self._get_key(kind, content)
+        if (place, content) not in self.packings:
             placed = None
-            for spots in islice(find_packings(boxes, size, self.budget), MOST_ATTEMPTS):
-                placed = self._follow_rules(content, spots)
+            for spots in islice(self._find_packings(place, boxes), MOST_ATTEMPTS):
+                placed = self._follow_rules(place, content, spots)
                 if placed is not None:
                     break
-            self._keep_packing(size, content, placed)
-        return self.packings[size, content]
+            self._keep_packing(place, content, placed)
+        return self.packings[place, content]
+
+    def _find_packings(
+        self, place: Place, boxes: Sequence[tuple[Size, ...]]
+    ) -> Iterator[list[Spot]]:
+        size, fixed = place
+        return find_packings(boxes, size, self.budget, [p.region for p in fixed])
 
     def _keep_packing(
-        self, size: Size, content: Content, placed: tuple[Placed, ...] | None
+        self, place: Place, content: Content, placed: tuple[Placed, ...] | None
     ) -> None:
         self._keep(9 * len(content) + 10)  # a placed box has 8 numbers
-        self.packings[size, content] = placed
+        self.packings[place, content] = placed
 
     def _get_key(
         self, kind: int, content: Content
-    ) -> tuple[Size, tuple[tuple[Size, ...], ...]]:
+    ) -> tuple[Place, tuple[tuple[Size, ...], ...]]:
         boxes = self.problem.boxes
+        container = self.problem.containers[kind]
         return (
-            self.problem.containers[kind].size,
+            (container.size, container.fixed),
             tuple(sorted(boxes[n].sizes for n in content)),
         )
 
     def _follow_rules(
-        self, content: Content, spots: Sequence[Spot]
+        self, place: Place, content: Content, spots: Sequence[Spot]
     ) -> tuple[Placed, ...] | None:
         """Return a packing as placed boxes, or None if it breaks the rules."""
         # The spots are in the order of the sizes, as in the key.
         by_sizes = sorted(content, key=lambda n: self.problem.boxes[n].sizes)
         placed = [Placed(n, *spot) for n, spot in zip(by_sizes, spots, strict=True)]
         if self.problem.has_physics:
-            self.budget.spend(len(placed) ** 2)
-            placed = _drop(placed)
-            if not follows_rules(self.problem, placed):
+            _, fixed = place
+            self.budget.spend((len(fixed) + len(placed)) ** 2)
+            placed = _drop(placed, fixed)
+            if not follows_rules(self.problem, placed, fixed):
                 return None
         return tuple(placed)
 
@@ -393,21 +402,29 @@ class _Sharing:
 # The physical rules
 
 
-def _drop(placed: Sequence[Placed]) -> list[Placed]:
+def _drop(placed: Sequence[Placed], fixed: Sequence[Placed] = ()) -> list[Placed]:
     """Let the boxes fall until each one is on the floor or on another one."""
     fallen: list[Placed] = []
     for box in sorted(placed, key=lambda p: p.y):
-        below = (p.y + p.height for p in fallen if _get_shared_base(p, box))
+        below = (
+            p.y + p.height
+            for p in (*fixed, *fallen)
+            if p.y + p.height <= box.y and _get_shared_base(p, box)
+        )
         fallen.append(box._replace(y=max(below, default=0)))
     return fallen
 
 
-def follows_rules(problem: Problem, placed: Sequence[Placed]) -> bool:
+def follows_rules(
+    problem: Problem, placed: Sequence[Placed], fixed: Sequence[Placed] = ()
+) -> bool:
     """Tell if the boxes in a container follow the physical rules.
 
-    They must be inside it and not overlap.
+    They must be inside it and not overlap. The fixed ones do not need support.
     """
-    boxes = problem.boxes
+    boxes = problem.all_boxes
+    first_fixed = len(placed)
+    placed = [*placed, *fixed]
     for low in placed:
         if not boxes[low.box].stackable:
             top = low.y + low.height
@@ -430,7 +447,8 @@ def follows_rules(problem: Problem, placed: Sequence[Placed]) -> bool:
             if low.y + low.height == box.y and (area := _get_shared_base(low, box))
         }
         contact = sum(areas.values())
-        if contact < problem.min_support * box.width * box.depth:
+        needed = problem.min_support * box.width * box.depth
+        if n < first_fixed and contact < needed:
             return False
         weight = boxes[box.box].weight + held[n]
         for m, area in areas.items():

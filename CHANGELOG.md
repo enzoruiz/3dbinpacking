@@ -2,6 +2,12 @@
 
 A short summary of what each version brings. Newest first.
 
+## 2.1.0 (unreleased)
+
+Code for 2.0 works as it is.
+
+- **New:** pack around what is already in a bin with `Bin(..., fixed=[Placement(item, position)])`. It replaces `put_item()` of 1.x (#73).
+
 ## 2.0.0 (2026-12-29)
 
 A new version, written again from the start. Every result is checked before you get it.

@@ -17,7 +17,7 @@ from random import Random
 
 from .._spaces import Space
 from .budget import Budget, BudgetExhausted
-from .loading import Block, Loading, find_blocks
+from .loading import Block, Loading, Physics, find_blocks
 from .problem import Plan, Problem, Size
 
 
@@ -232,7 +232,7 @@ class _Builder:
         self._check_cost = 0.15
         if problem.min_support:
             self._check_cost += 0.1
-        if any(box.max_load is not None for box in problem.boxes):
+        if any(box.max_load is not None for box in problem.all_boxes):
             self._check_cost += 0.25
         self._volumes = [box.volume for box in problem.boxes]
         self._weights = [box.weight for box in problem.boxes]
@@ -241,11 +241,21 @@ class _Builder:
             [tuple(sorted({size[axis] for size in box.sizes})) for box in problem.boxes]
             for axis in range(3)
         ]
+        # What is fixed in each container is looked at only once.
+        self._physics = [
+            Physics(problem, container.fixed) if self._has_physics else None
+            for container in problem.containers
+        ]
         # The cheapest first, so the first one that takes everything is the best.
         self._containers = sorted(
             range(len(problem.containers)),
             key=lambda n: (problem.containers[n].cost, problem.containers[n].volume, n),
         )
+
+    def start(self, container: int, smallest: Size) -> Loading:
+        """Return a container with only what is fixed in it."""
+        physics = self._physics[container]
+        return Loading(self.problem, container, smallest, physics)
 
     def spend(self, units: float) -> None:
         """Use some budget. One unit is about a millionth of a second."""
@@ -279,7 +289,7 @@ class _Builder:
                 if not available[number]:
                     continue
                 rest = left[:]
-                loading = Loading(self.problem, number, smallest)
+                loading = self.start(number, smallest)
                 self.fill(loading, rest, rule)
                 if not loading.blocks:
                     continue
@@ -709,7 +719,7 @@ class _Improvement:
     def _refill(self, container: int, blocks: list[Block], left: list[int]) -> Loading:
         """Place blocks again. One that has lost its support goes to left."""
         smallest = self._builder.find_smallest(left)
-        loading = Loading(self._problem, container, smallest)
+        loading = self._builder.start(container, smallest)
         for block in blocks:
             if loading.allows(block):
                 self._builder.place(loading, block)

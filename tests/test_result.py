@@ -206,6 +206,7 @@ def test_to_dict_gives_plain_values():
                 "used_volume": 1.0,
                 "volume_usage": 0.125,
                 "total_weight": 3.0,
+                "fixed": [],
                 "placements": [
                     {
                         "item": {
@@ -239,3 +240,33 @@ def test_to_dict_gives_plain_values():
         ],
     }
     assert PackedBin(Bin("bin", 1, 1, 1), ()).to_dict()["max_weight"] is None
+
+
+def test_fixed_items_count_for_the_bin_but_not_as_placed():
+    fixed = place(Item("fridge", 2, 2, 2, 5), 0, 0, 0)
+    bin = Bin("truck", 4, 2, 2, fixed=[fixed])
+    new = place(Item("a", 1, 2, 2, 1), 2, 0, 0)
+    packed = PackedBin(bin, (new,))
+
+    assert packed.placements == (new,)
+    assert (packed.used_volume, packed.volume_usage, packed.total_weight) == (
+        12,
+        0.75,
+        6,
+    )
+    assert packed.empty_spaces() == (Space(triple(3, 0, 0), triple(1, 2, 2)),)
+
+    result = make_result(packed, volume_bound=4)
+    assert result.placed_volume == 4
+    assert result.is_optimal and result.is_valid
+
+
+def test_the_plain_values_have_the_fixed_items():
+    fixed = place(Item("fridge", 2, 2, 1), 0, 0, 0, rotation=Rotation.DHW)
+    packed = PackedBin(
+        Bin("truck", 4, 2, 2, fixed=[fixed]), (place(Item("a", 1, 1, 1), 3, 0, 0),)
+    )
+    plain = json.loads(json.dumps(make_result(packed).to_dict()))["bins"][0]
+    assert plain["fixed"] == [fixed.to_dict()]
+    assert plain["fixed"][0].keys() == plain["placements"][0].keys()
+    assert PackedBin(Bin("empty", 1, 1, 1), ()).to_dict()["fixed"] == []

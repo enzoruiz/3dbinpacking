@@ -131,6 +131,28 @@ Item("Glasses", 20, 10, 20, max_weight_on_top=2)  # it holds up to 2, with all t
 
 Use them together with `min_support`: an item that floats puts no weight on the others.
 
+### Pack around what is already in the bin
+
+Say what is inside and where. It can be a load from before, a fridge that has to stay by the door, or a column. `pack()` does not move it, and puts the rest around it.
+
+```python
+from py3dbp import Placement
+
+fridge = Item("Fridge", 60, 180, 60, 70)
+truck = Bin("Truck", 240, 240, 600, 3000, fixed=[Placement(fridge, (0, 0, 0))])
+
+result = pack([shoes] * 5, [truck])
+print(len(result.bins[0].placements), "new,", len(result.bins[0].bin.fixed), "fixed")
+```
+
+```text
+5 new, 1 fixed
+```
+
+The position is the lowest corner of the item: width, height and depth. The other items can go on top of it, and its weight counts. If two fixed items overlap, or one is out of the bin, you get a `ValueError` that says which one.
+
+A bin is used only if something new goes in it. To fill a half loaded truck first, give it `cost=0`.
+
 ### Choose how an item can turn
 
 By default, it can turn in every direction.
@@ -204,7 +226,7 @@ text = json.dumps(result.to_dict())
 
 | | |
 | --- | --- |
-| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume` and `total_weight` |
+| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume` and `total_weight`. The last three count what was already in it |
 | `result.unplaced` | The items without a place |
 | `result.is_complete` | `True` if every item has a place |
 | `result.bins_used`, `result.cost`, `result.placed_volume` | The totals |
@@ -229,7 +251,7 @@ See [the benchmarks](https://github.com/enzoruiz/3dbinpacking/blob/master/benchm
 
 ## What it does not do
 
-- It does not keep an item in a place that you choose, and it has no shelves yet.
+- It has no shelves yet.
 - It does not plan the loading: the order of the steps does not consider the door of a truck, or what goes out first.
 - With `time_limit`, the result depends on how fast your computer is, and a very short one can give a worse result than no limit. The first answer always finishes, even if it needs more time.
 
