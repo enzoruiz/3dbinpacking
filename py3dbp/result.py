@@ -135,7 +135,7 @@ class PackedBin:
 class PackingResult:
     """The whole answer, with what is needed to check it.
 
-    lower_bound: no packing that places at least this volume costs less.
+    cost_bound: no packing that places at least this volume costs less.
     volume_bound: no packing places more volume.
     """
 
@@ -145,7 +145,7 @@ class PackingResult:
     unplaced: tuple[Item, ...]
     goal: Goal
     min_support: Decimal
-    lower_bound: Decimal
+    cost_bound: Decimal
     volume_bound: Decimal
 
     @property
@@ -168,7 +168,7 @@ class PackingResult:
     @property
     def is_optimal(self) -> bool:
         """Tell if it is proved that no packing is better, in volume and in cost."""
-        return self.placed_volume == self.volume_bound and self.cost == self.lower_bound
+        return self.placed_volume == self.volume_bound and self.cost == self.cost_bound
 
     def check(self) -> list[str]:
         """Check everything again, apart from the search. No problems, empty list."""
@@ -189,7 +189,7 @@ class PackingResult:
             "is_optimal": self.is_optimal,
             "bins_used": self.bins_used,
             "cost": float(self.cost),
-            "lower_bound": float(self.lower_bound),
+            "cost_bound": float(self.cost_bound),
             "placed_volume": float(self.placed_volume),
             "volume_bound": float(self.volume_bound),
             "bins": [packed.to_dict() for packed in self.bins],

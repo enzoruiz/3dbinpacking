@@ -8,6 +8,7 @@ from plan_checker import find_plan_problems
 from py3dbp import UPRIGHT_ROTATIONS, Bin, Goal, Item, Rotation
 from py3dbp._search import heuristics
 from py3dbp._search.budget import Budget
+from py3dbp._search.exact import follows_rules
 from py3dbp._search.heuristics import build_plans, improve
 from py3dbp._search.loading import Block, Loading, find_blocks
 from py3dbp._search.problem import Load, Placed, make_problem
@@ -306,3 +307,41 @@ def test_every_rule_gives_valid_plans():
             loadings = builder.build(left, rule, available, problem.max_containers)
             plan = tuple(loading.to_load() for loading in loadings)
             assert find_plan_problems(problem, plan) == [], (seed, rule)
+
+
+def test_what_a_loading_allows_is_what_the_rules_say():
+    """One more box on top, compared with the complete check of the exact search."""
+    answers = {True: 0, False: 0}
+    for seed in range(60):
+        random = Random(seed)
+        items = [
+            Item(str(n), w, 1, d, n + 1, max_weight_on_top=random.choice((None, 3, 7)))
+            for n, (w, d) in enumerate(((1, 1), (2, 1), (2, 2), (3, 1)))
+        ]
+        problem = make_problem(
+            items, [Bin("bin", 4, 9, 4)], min_support=Fraction(random.choice((0, 2)), 3)
+        )
+        loading = Loading(problem, 0)
+        for _ in range(25):
+            number = random.randrange(len(problem.boxes))
+            size = random.choice(problem.boxes[number].sizes)
+            if size[1] != 1:
+                continue
+            x, z = random.randint(0, 4 - size[0]), random.randint(0, 4 - size[2])
+            placed = loading.to_load().placed
+            below = [
+                p.y + p.height
+                for p in placed
+                if p.x < x + size[0] and p.x + p.width > x
+                if p.z < z + size[2] and p.z + p.depth > z
+            ]
+            block = Block(number, x, max(below, default=0), z, *size)
+            if block.y + 1 > 9:
+                continue
+            allowed = follows_rules(problem, [*placed, Placed(*block[:7])])
+            assert loading.allows(block) == allowed
+            answers[allowed] += 1
+            if allowed:
+                loading.place(block)
+
+    assert min(answers.values()) > 100

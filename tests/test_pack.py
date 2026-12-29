@@ -31,7 +31,7 @@ def test_items_that_fill_a_bin_are_packed_and_proved():
 
     assert result.is_valid
     assert result.is_optimal
-    assert result.bins_used == result.lower_bound == 1
+    assert result.bins_used == result.cost_bound == 1
     assert result.unplaced == ()
     assert result.bins[0].volume_usage == 1
 
@@ -72,7 +72,7 @@ def test_the_lowest_cost_wins_over_fewer_bins():
     result = pack([cube("a"), cube("b")], bins)
 
     assert [packed.bin.name for packed in result.bins] == ["small", "small"]
-    assert result.cost == result.lower_bound == Decimal("4.5")
+    assert result.cost == result.cost_bound == Decimal("4.5")
     assert result.is_optimal
 
 
@@ -225,7 +225,7 @@ def test_random_results_are_correct_and_repeatable(seed):
     result = pack(items, bins, **options)
 
     assert find_problems(result) == []
-    assert result.cost >= result.lower_bound
+    assert result.cost >= result.cost_bound
     assert result.placed_volume <= result.volume_bound
     assert pack(items, bins, **options) == result
     json.dumps(result.to_dict())
@@ -237,4 +237,4 @@ def test_a_time_limit_never_makes_the_result_wrong(seed):
     result = pack(items, bins, time_limit=0.2, **options)
 
     assert find_problems(result) == []
-    assert result.cost >= result.lower_bound
+    assert result.cost >= result.cost_bound

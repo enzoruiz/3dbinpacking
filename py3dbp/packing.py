@@ -60,7 +60,7 @@ def pack(
         unplaced=unplaced,
         goal=goal,
         min_support=support,
-        lower_bound=from_fraction(bounds.cost * problem.cost_unit),
+        cost_bound=from_fraction(bounds.cost * problem.cost_unit),
         volume_bound=from_fraction(bounds.volume * problem.length_unit**3),
     )
     if problems := result.check():

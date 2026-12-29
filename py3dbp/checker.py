@@ -50,8 +50,8 @@ def find_problems(result: PackingResult) -> list[str]:
         problems.append(f"the goal is to fill one bin, but {len(result.bins)} are used")
 
     # A result that beats its own bounds shows that what it says was proved is false.
-    if result.cost < result.lower_bound:
-        problems.append(f"it costs less than its lower bound of {result.lower_bound:f}")
+    if result.cost < result.cost_bound:
+        problems.append(f"it costs less than its bound of {result.cost_bound:f}")
     if result.placed_volume > result.volume_bound:
         problems.append(
             f"it places more volume than its bound of {result.volume_bound:f}"
