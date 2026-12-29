@@ -233,7 +233,7 @@ def test_a_box_can_rest_on_a_box_that_is_not_in_a_corner_of_the_space():
     block = Block(1, 0, 2, 0, 4, 3, 4)
 
     assert not loading.allows(block)
-    assert (4, 4) in loading.find_spots(space, block)
+    assert (4, 4) in loading.look_at(space).find_spots(space, block)
     assert loading.allows(block._replace(x=4, z=4))
 
 
@@ -345,3 +345,26 @@ def test_what_a_loading_allows_is_what_the_rules_say():
                 loading.place(block)
 
     assert min(answers.values()) > 100
+
+
+def test_the_first_plan_is_fast_with_physical_rules():
+    """It has no limit of work, so what it does for each box has to be little."""
+    random = Random(7)
+    items = [
+        Item(
+            str(n),
+            *(random.randint(10, 60) for _ in range(3)),
+            random.randint(1, 30),
+            max_weight_on_top=random.choice((None, 20, 100)),
+            stackable=random.random() > 0.1,
+        )
+        for n in range(200)
+    ]
+    bins = [Bin(str(n), 150 + 10 * n, 200, 150 + 5 * n) for n in range(5)]
+    problem = make_problem(items, bins, min_support=Fraction(4, 5))
+
+    builder = heuristics._Builder(problem, Budget(float("inf")), Random(0))
+    left = [box.count for box in problem.boxes]
+    builder.build(left, heuristics.RULES[0], [1] * 5, 5)
+
+    assert builder.spent < 2_000_000

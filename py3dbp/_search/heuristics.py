@@ -381,6 +381,10 @@ class _Builder:
         best: Block | None = None
         best_value = -1
         best_gaps: tuple[int, ...] = ()
+        if single:
+            self.spend(1 + 0.1 * len(loading.blocks))
+            if not loading.look_at(space).can_support:
+                return None
 
         for most, box, width, height, depth, volume in options:
             if by_room and most + room <= best_value:
@@ -447,14 +451,17 @@ class _Builder:
         self, loading: Loading, space: Space, block: Block
     ) -> Block | None:
         """Return the block, moved to another place in the space if it needs it."""
-        cost = 1 + self._check_cost * len(loading.blocks)
+        site = loading.look_at(space)
+        if not site.is_possible(block):
+            return None
+        cost = 1 + self._check_cost * site.neighbours
         self.spend(cost)
-        if loading.allows(block):
+        if site.allows(block):
             return block
-        for x, z in loading.find_spots(space, block):
+        for x, z in site.find_spots(space, block):
             self.spend(cost)
             moved = block._replace(x=x, z=z)
-            if loading.allows(moved):
+            if site.allows(moved):
                 return moved
         return None
 
