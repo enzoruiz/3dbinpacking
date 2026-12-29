@@ -2,6 +2,10 @@
 
 A short summary of what each version brings. Newest first.
 
+## 1.4.1 (not released yet)
+
+- **Fixed:** a bin with items placed by hand could go slightly over its weight limit.
+
 ## 1.4.0 (2026-12-28)
 
 More realistic packing.
