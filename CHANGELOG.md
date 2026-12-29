@@ -2,7 +2,7 @@
 
 A short summary of what each version brings. Newest first.
 
-## 1.4.1 (not released yet)
+## 1.4.1 (2026-12-28)
 
 - **Fixed:** a bin with items placed by hand could go slightly over its weight limit.
 - **Better:** packing with `max_weight_on_top` can be much faster.
