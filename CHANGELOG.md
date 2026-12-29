@@ -2,7 +2,7 @@
 
 A short summary of what each version brings. Newest first.
 
-## 1.4.0 (not released yet)
+## 1.4.0 (2026-12-28)
 
 More realistic packing.
 
