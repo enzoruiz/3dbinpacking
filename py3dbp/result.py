@@ -1,5 +1,7 @@
 """What pack() gives back: where each item is, and how good the result is."""
 
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -49,12 +51,16 @@ class PackedBin:
 
         They overlap: a box fits somewhere if it fits inside one of them.
         """
+        return self._find_empty_spaces(self.bin.blocked)
+
+    def _find_empty_spaces(self, blocked: Iterable[Space]) -> tuple[Space, ...]:
+        """Return the same for other blocked zones. It is only for the library."""
         zero = Decimal(0)
         corners: list[tuple[Decimal, ...]] = [(zero, zero, zero, *self.bin.size)]
         for placement in self._everything:
             opposite = map(add, placement.position, placement.size)
             corners.append((*placement.position, *opposite))
-        for zone in self.bin.blocked:
+        for zone in blocked:
             corners.append((*zone.position, *map(add, zone.position, zone.size)))
         for shelf in self.bin.shelves:
             top = add(shelf.height, shelf.thickness)
@@ -102,14 +108,8 @@ class PackedBin:
 
     def to_dict(self) -> dict[str, Any]:
         """Describe the bin and its items with values that json accepts."""
-        limit = self.bin.max_weight
         return {
-            "name": self.bin.name,
-            "width": float(self.bin.width),
-            "height": float(self.bin.height),
-            "depth": float(self.bin.depth),
-            "max_weight": None if limit is None else float(limit),
-            "cost": float(self.bin.cost),
+            **_describe_bin(self.bin),
             "used_volume": float(self.used_volume),
             "volume_usage": self.volume_usage,
             "total_weight": float(self.total_weight),
@@ -209,3 +209,70 @@ class PackingResult:
                 for item in self.unplaced
             ],
         }
+
+
+@dataclass(frozen=True)
+class BinChoice:
+    """The answer of choose_bins(): the sizes to have, and each order in them."""
+
+    orders: tuple[tuple[Item, ...], ...]
+    candidates: tuple[Bin, ...]
+    sizes: int  # the most that were asked for
+    bins: tuple[Bin, ...]  # the chosen ones, in the order of the candidates
+    results: tuple[PackingResult, ...]  # one for each order
+    is_optimal: bool  # if it is proved that no other choice is better
+
+    @property
+    def _complete(self) -> list[PackingResult]:
+        return [result for result in self.results if result.is_complete]
+
+    @property
+    def cost(self) -> Decimal:
+        """The cost of the complete orders."""
+        return add(*(result.cost for result in self._complete))
+
+    @property
+    def uses(self) -> dict[Bin, int]:
+        """Tell how many of each size the complete orders need."""
+        used = Counter(packed.bin for r in self._complete for packed in r.bins)
+        return {bin: used[bin] for bin in self.bins}
+
+    @property
+    def incomplete(self) -> tuple[int, ...]:
+        """The positions of the orders that have items without a place."""
+        return tuple(n for n, r in enumerate(self.results) if not r.is_complete)
+
+    def check(self) -> list[str]:
+        """Check everything again, apart from the search. No problems, empty list."""
+        from .checker import find_choice_problems
+
+        return find_choice_problems(self)
+
+    @property
+    def is_valid(self) -> bool:
+        return not self.check()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Describe the choice with values that json accepts."""
+        uses = self.uses
+        return {
+            "sizes": self.sizes,
+            "is_optimal": self.is_optimal,
+            "cost": float(self.cost),
+            "incomplete": list(self.incomplete),
+            "bins": [{**_describe_bin(bin), "uses": uses[bin]} for bin in self.bins],
+            "results": [result.to_dict() for result in self.results],
+        }
+
+
+def _describe_bin(bin: Bin) -> dict[str, Any]:
+    limit = bin.max_weight
+    return {
+        "name": bin.name,
+        "width": float(bin.width),
+        "height": float(bin.height),
+        "depth": float(bin.depth),
+        "max_weight": None if limit is None else float(limit),
+        "cost": float(bin.cost),
+        "door": None if bin.door is None else bin.door.value,
+    }

@@ -8,14 +8,17 @@ improve() takes a part of the plan out and fills it again, many times.
 """
 
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from fractions import Fraction
+from itertools import chain
 from math import inf
 from operator import itemgetter
 from random import Random
+from typing import Any
 
 from .._spaces import Space
+from ..models import Door
 from .budget import Budget, BudgetExhausted
 from .loading import Block, Loading, Physics, find_blocks
 from .problem import Plan, Problem, Size
@@ -29,6 +32,7 @@ class Order(Enum):
     WIDE = (0, 1, 2)
     DEEP = (2, 1, 0)
     CORNER = ()  # the nearest to a corner of the floor, whichever it is
+    DOOR = "door"  # the farthest from the door, and then the lowest
 
 
 class Fit(Enum):
@@ -62,10 +66,18 @@ class Rule:
     by_cost: bool = True  # prefer containers with more volume for their cost
     noise: int = 0  # how much the volumes are changed at random, up to SCALE
     skipped: float = 0  # how often a block is not even considered
+    by_stop: bool = False  # the boxes of the last stop first, then the one before
 
+
+ORDERS = tuple(order for order in Order if order is not Order.DOOR)
+
+# What it costs to look if a placed block closes the way of a new one, or the opposite.
+# The unit is what it costs to look at one place.
+WAY_COST = 0.15
 
 SCALE = 1024  # whole numbers instead of fractions of one: they never overflow
 
+# The first ones are also used with a door: see _get_rules().
 RULES = (
     Rule(),
     Rule(first=First.VOLUME, order=Order.LOW_DEEP, fit=Fit.GAPS),
@@ -82,6 +94,17 @@ RULES = (
     Rule(Order.DEEP),
     Rule(axes=(1, 0, 2)),
     Rule(first=First.LONGEST_SIDE, order=Order.LOW_DEEP, fit=Fit.GAPS),
+)
+
+# With a door. See _get_rules() for when they go first.
+DOOR_RULES = (
+    Rule(Order.DOOR, by_stop=True),
+    Rule(first=First.VOLUME, order=Order.DOOR, fit=Fit.GAPS, by_stop=True),
+    Rule(first=First.VOLUME, order=Order.DOOR, by_stop=True),
+    Rule(Order.DOOR, fit=Fit.GAPS, by_stop=True),
+    Rule(Order.DOOR, axes=(1, 0, 2), by_cost=False, by_stop=True),
+    Rule(first=First.BASE, order=Order.DOOR, fit=Fit.GAPS, by_stop=True),
+    Rule(first=First.WEIGHT, order=Order.DOOR, by_stop=True),
 )
 
 
@@ -101,7 +124,7 @@ def build_plans(problem: Problem, budget: Budget) -> Plan:
     unlimited = Budget(inf)
     builder = _Builder(problem, unlimited, Random(0))
     try:
-        for rule in RULES:
+        for rule in _get_rules(problem):
             loadings = builder.build(count[:], rule, available, problem.max_containers)
             plan = tuple(loading.to_load() for loading in loadings)
             score = problem.score(plan)
@@ -114,6 +137,15 @@ def build_plans(problem: Problem, budget: Budget) -> Plan:
         pass
 
     return best
+
+
+def _get_rules(problem: Problem) -> tuple[Rule, ...]:
+    """Return the rules to try, the best ones first."""
+    if not problem.has_doors:
+        return RULES
+    if problem.has_stops:  # the others leave few places for the first stops
+        return DOOR_RULES + RULES[:3]
+    return RULES[:2] + DOOR_RULES + RULES[2:]
 
 
 def improve(
@@ -146,6 +178,23 @@ def improve(
 
 # A block of one box: the most that it can be worth, the box, its size, its value.
 _Option = tuple[int, int, int, int, int, int]
+
+
+def _get_axes(order: Order, door: Door | None) -> tuple[int, int, int]:
+    """Return the axes to compare in a container with that door."""
+    if order is Order.DOOR:
+        return (0, 1, 2) if door in (Door.LEFT, Door.RIGHT) else (2, 1, 0)
+    first, second, third = order.value or Order.LOW_DEEP.value
+    return first, second, third
+
+
+def _get_corner(space: Space, door: Door | None) -> tuple[int, int, int]:
+    """Return the corner of a space where a box goes, to compare the spaces.
+
+    With the door at x = 0, the boxes begin from the other side.
+    """
+    x1, y1, z1, x2, _, _ = space
+    return -x2 if door is Door.LEFT else x1, y1, z1
 
 
 class _Reach(dict[int, int]):
@@ -200,18 +249,13 @@ class _Distances(dict[Space, tuple[int | Space, ...]]):
         return distance
 
 
-def _is_changed(space: Space, box: Block) -> bool:
-    """Tell if a new box takes room from a space or can hold what goes in it."""
+def _is_changed(space: Space, box: Block, has_physics: bool) -> bool:
+    """Tell if a new block takes room from a space or can hold what goes in it."""
     x1, y1, z1, x2, y2, z2 = space
-    top = box.y + box.height
-    return (
-        y1 <= top
-        and y2 > box.y
-        and box.x < x2
-        and box.x + box.width > x1
-        and box.z < z2
-        and box.z + box.depth > z1
-    )
+    a1, b1, c1, a2, b2, c2 = box.region
+    if a1 >= x2 or a2 <= x1 or c1 >= z2 or c2 <= z1 or b1 >= y2:
+        return False
+    return y1 < b2 or (has_physics and y1 == b2)
 
 
 class _Builder:
@@ -226,6 +270,9 @@ class _Builder:
         self.rng = rng
         self.spent: float = 0
         self._has_physics = problem.has_physics
+        self._has_doors = problem.has_doors
+        self._has_rules = self._has_physics or self._has_doors
+        self._stops = [box.stop for box in problem.boxes]
         self._has_groups = problem.has_groups
         # The boxes that go in different containers, even if they are equal.
         self._alone = [problem.are_apart(box, box) for box in problem.boxes]
@@ -329,6 +376,10 @@ class _Builder:
             self._fill(loading, left, rule)
             return
 
+        if rule.by_stop:
+            self._fill_by_stop(loading, left, rule, groups)
+            return
+
         # First the ones that go together, because they are the hardest to place.
         def get_importance(boxes: list[int]) -> tuple[int, list[int]]:
             volume = sum(self._volumes[n] * left[n] for n in boxes)
@@ -344,6 +395,35 @@ class _Builder:
         self._fill(loading, others, rule)
         for n, count in enumerate(before):
             left[n] -= count - others[n]
+
+    def _fill_by_stop(
+        self, loading: Loading, left: list[int], rule: Rule, groups: list[list[int]]
+    ) -> None:
+        """Place the groups that go together when their last stop has its turn."""
+        grouped = {n for boxes in groups for n in boxes}
+        for stop in self._find_stops(left):
+            self._close_behind(loading, stop)
+            for boxes in groups:
+                if max(self._stops[n] for n in boxes) == stop:
+                    self._fill_group(loading, left, rule, boxes)
+            others = [
+                0 if n in grouped or self._stops[n] != stop else count
+                for n, count in enumerate(left)
+            ]
+            before = others[:]
+            self._fill(loading, others, rule)
+            for n, count in enumerate(before):
+                left[n] -= count - others[n]
+
+    def _close_behind(self, loading: Loading, stop: int) -> None:
+        """Leave only the spaces where the boxes of a stop can have a free way."""
+        spaces = len(loading.spaces)
+        self.spend(1 + 0.05 * loading.close_behind(stop) * spaces)
+
+    def _find_stops(self, left: Sequence[int]) -> list[int]:
+        """Return the stops of the boxes that are left, the last one first."""
+        stops = {stop for stop, n in zip(self._stops, left, strict=True) if n}
+        return sorted(stops, reverse=True)
 
     def _fill_group(
         self, loading: Loading, left: list[int], rule: Rule, boxes: list[int]
@@ -375,6 +455,21 @@ class _Builder:
             self.place(loading, block)
 
     def _fill(self, loading: Loading, left: list[int], rule: Rule) -> None:
+        stops = self._find_stops(left) if rule.by_stop else []
+        if len(stops) < 2:
+            self._fill_part(loading, left, rule)
+            return
+        for stop in stops:
+            self._close_behind(loading, stop)
+            part = [
+                n if stop == s else 0 for n, s in zip(left, self._stops, strict=True)
+            ]
+            self._fill_part(loading, part, rule)
+            for n, s in enumerate(self._stops):
+                if s == stop:
+                    left[n] = part[n]
+
+    def _fill_part(self, loading: Loading, left: list[int], rule: Rule) -> None:
         reach = [
             _Reach(
                 [(row, n) for row, n in zip(sides, left, strict=True) if n],
@@ -406,13 +501,20 @@ class _Builder:
                 ]
         options.sort(reverse=True)
 
-        order: Callable[[Space], object]
+        order: Callable[[Space], Any]
         if rule.order is Order.CORNER:
             order = _Distances(loading.size).__getitem__
-        else:
-            order = itemgetter(*rule.order.value, 3, 4, 5)
+        elif loading.door is Door.LEFT:
+            axes = itemgetter(*_get_axes(rule.order, loading.door))
 
-        # Where nothing fits now. With physics a new box can change that.
+            def order(space: Space) -> Any:
+                return axes(_get_corner(space, Door.LEFT)), space
+
+        else:
+            order = itemgetter(*_get_axes(rule.order, loading.door), 3, 4, 5)
+
+        # Where nothing fits now. With physics a new box can change that, and with
+        # stops the other boxes come later.
         refused: list[Space] = []
         while loading.spaces and options:
             space = min(loading.spaces, key=order)
@@ -420,14 +522,18 @@ class _Builder:
             block = self._find_block(loading, space, options, left, rule, reach)
             if block is None:
                 loading.spaces.remove(space)
-                if self._has_physics:
+                if self._has_rules:
                     refused.append(space)
                 continue
 
             if refused:
-                changed = [space for space in refused if _is_changed(space, block)]
-                refused = [space for space in refused if not _is_changed(space, block)]
-                loading.spaces += changed
+                same = []
+                for space in refused:
+                    if _is_changed(space, block, self._has_physics):
+                        loading.spaces.append(space)
+                    else:
+                        same.append(space)
+                refused = same
             self.place(loading, block)
             left[block.box] -= block.boxes
             if self._has_groups:
@@ -438,6 +544,8 @@ class _Builder:
                 ]
             elif not left[block.box]:
                 options = [option for option in options if left[option[1]]]
+        if rule.by_stop:
+            loading.spaces += refused
 
     def _find_block(
         self,
@@ -458,6 +566,9 @@ class _Builder:
         alone = self._alone
         by_room = rule.fit is Fit.ROOM
         single = self._has_physics
+        has_rules = self._has_rules
+        is_corner = rule.order is Order.CORNER
+        is_mirrored = loading.door is Door.LEFT
         skipped = rule.skipped
         random = self.rng.random
         best: Block | None = None
@@ -514,14 +625,25 @@ class _Builder:
                     continue
 
             x, z = x1, z1
-            if rule.order is Order.CORNER:
+            if is_corner:
                 if loading.size[0] - x2 < x1:
                     x += gap_x
                 if loading.size[2] - z2 < z1:
                     z += gap_z
+            elif is_mirrored:
+                x += gap_x
             block = Block(box, x, y1, z, width, height, depth, columns, layers, rows)
-            if single:
+            if has_rules:
                 allowed = self._find_allowed(loading, space, block)
+                if allowed is None and count > 1:
+                    # One of them can have a way where all of them do not.
+                    if by_room:
+                        value = volume + width * height * depth
+                        if value <= best_value:
+                            continue
+                    x = x2 - width if is_mirrored and not is_corner else x1
+                    block = Block(box, x, y1, z1, width, height, depth)
+                    allowed = self._find_allowed(loading, space, block)
                 if allowed is None:
                     continue
                 block = allowed
@@ -533,17 +655,32 @@ class _Builder:
         self, loading: Loading, space: Space, block: Block
     ) -> Block | None:
         """Return the block, moved to another place in the space if it needs it."""
-        site = loading.look_at(space)
-        if not site.is_possible(block):
-            return None
-        cost = 1 + self._check_cost * site.neighbours
-        self.spend(cost)
-        if site.allows(block):
-            return block
-        for x, z in site.find_spots(space, block):
+        passage = loading.look_out(space)
+        site = None
+        cost = 1.0
+        spots: Iterable[tuple[int, int]] = ()
+        if self._has_physics:
+            site = loading.look_at(space)
+            if not site.is_possible(block):
+                return None
+            cost += self._check_cost * site.neighbours
+            spots = site.find_spots(space, block)
+        if passage is not None:
+            cost += WAY_COST * passage.neighbours
+
+        def is_allowed(block: Block) -> bool:
             self.spend(cost)
+            return (site is None or site.allows(block)) and (
+                passage is None or passage.allows(block.box, block.region)
+            )
+
+        if is_allowed(block):
+            return block
+        if passage is not None:
+            spots = chain(spots, passage.find_spots(space, block.box, block.region))
+        for x, z in spots:
             moved = block._replace(x=x, z=z)
-            if site.allows(moved):
+            if is_allowed(moved):
                 return moved
         return None
 
@@ -581,13 +718,15 @@ class _Builder:
             return None
 
         by_position = rule.fit is Fit.ROOM
-        first, second, third = rule.order.value or Order.LOW_DEEP.value
+        door = loading.door
+        first, second, third = _get_axes(rule.order, door)
         best: Block | None = None
         best_value: tuple[int, ...] = ()
         for space in loading.spaces:
             x1, y1, z1, x2, y2, z2 = space
             space_width, space_height, space_depth = x2 - x1, y2 - y1, z2 - z1
-            position = space[first], space[second], space[third]
+            corner = space if door is None else _get_corner(space, door)
+            position = corner[first], corner[second], corner[third]
             if by_position and best is not None and position > best_value[:3]:
                 continue
             weight_left = loading.get_weight_left(y1)
@@ -602,8 +741,9 @@ class _Builder:
                 value = (*position, *gaps) if by_position else (*gaps, *position)
                 if best is not None and value >= best_value:
                     continue
-                block = Block(number, x1, y1, z1, width, height, depth)
-                if self._has_physics:
+                x = x2 - width if door is Door.LEFT else x1
+                block = Block(number, x, y1, z1, width, height, depth)
+                if self._has_rules:
                     allowed = self._find_allowed(loading, space, block)
                     if allowed is None:
                         continue
@@ -686,9 +826,9 @@ class _Improvement:
         random = self._rng
         order = Order.CORNER
         if random.random() < 0.5:
-            order = random.choice(tuple(Order))
+            order = random.choice(ORDERS)
         first, second, third = random.sample(range(3), 3)
-        return Rule(
+        rule = Rule(
             order,
             Fit.GAPS if random.random() < 0.05 else Fit.ROOM,
             (first, second, third),
@@ -696,6 +836,14 @@ class _Improvement:
             random.random() < 0.5,
             random.choice((0, SCALE // 10, SCALE // 3)),
             random.choice((0, 0.03, 0.1)),
+        )
+        if not self._problem.has_doors:
+            return rule
+        often = 0.95 if self._problem.has_stops else 0.5
+        return replace(
+            rule,
+            order=Order.DOOR if random.random() < often else order,
+            by_stop=random.random() < often,
         )
 
     def _change(self) -> tuple[list[Loading], list[int]]:

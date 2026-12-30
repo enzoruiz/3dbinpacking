@@ -18,8 +18,9 @@
   let step = 0; // how many items are shown
   let selected = -1;
   let hovered = -1;
-  let hidden = new Set(); // kinds, and types of extras
+  let hidden = new Set(); // groups of items, stops, and types of extras
   let seeThrough = false;
+  let byStop = true; // the colors, if the items have stops
   let viewName = "3d"; // empty when the user has turned the bin
 
   let bin = null;
@@ -28,7 +29,8 @@
   let boxes = []; // each of them, from 0 to 1: [x1, y1, z1, x2, y2, z2]
   let room = [1, 1, 1]; // the size of the bin in the same unit
   let rows = []; // the buttons of the list, for the items and the extras
-  let checks = []; // the boxes to hide a kind, and which one: [input, kind]
+  let checks = []; // the boxes to hide something: [input, what it hides, its stop]
+  let swatches = []; // the squares of color: [element, an item with its color]
 
   function make(tag, text, className) {
     const element = document.createElement(tag);
@@ -54,8 +56,20 @@
     [70, 182, 184], [232, 199, 75], [222, 131, 180], [150, 118, 94], [154, 168, 184],
   ].map((color) => color.map((value) => value / 255));
 
-  function getColor(kind) {
-    if (kind < COLORS.length) return COLORS[kind];
+  // For the stops: also apart in how light they are, for the people who do not see all
+  // the colors. Each one is lighter or darker than the one before.
+  const STOP_COLORS = [
+    [110, 120, 230], [230, 240, 90], [160, 60, 30], [240, 120, 80], [100, 250, 200],
+    [180, 150, 250], [200, 90, 30], [250, 180, 50], [70, 170, 160], [180, 210, 255],
+    [160, 90, 180], [100, 200, 150],
+  ].map((color) => color.map((value) => value / 255));
+  // A stop has the same color in all the bins.
+  const STOPS = [
+    ...new Set(data.bins.flatMap(({ items }) => items.flatMap((item) => item[4] ?? []))),
+  ].sort((a, b) => a - b);
+
+  function getColor(kind, colors = COLORS) {
+    if (kind < colors.length) return colors[kind];
     const hue = (kind * 137.508) % 360;
     const light = [0.62, 0.5, 0.72][kind % 3];
     const strong = 0.55 * Math.min(light, 1 - light);
@@ -72,17 +86,44 @@
   const EXTRAS = { fixed: "Already there", shelf: "Shelves", zone: "Keep empty" };
   const FIXED_COLOR = [98, 103, 112].map((value) => value / 255);
 
-  function makeSwatch(kind) {
+  const DOORS = { front: "at the front", left: "on the left", right: "on the right" };
+  const LOADING =
+    "This is the order to load. From the end to the start, it is the order to unload.";
+  const FROM_BELOW = get("order").textContent; // without a door
+
+  /** Make the square with the color of an item or an extra. */
+  function makeSwatch(number) {
     const swatch = make("i", undefined, "color");
-    if (Object.hasOwn(EXTRAS, kind)) swatch.classList.add(kind);
-    if (kind === "fixed") swatch.style.background = toCss(FIXED_COLOR);
-    else if (!Object.hasOwn(EXTRAS, kind)) swatch.style.background = toCss(getColor(kind));
+    const extra = getExtra(number);
+    if (extra) swatch.classList.add(extra.type);
+    if (!extra || extra.type === "fixed") swatches.push([swatch, number]);
     return swatch;
+  }
+
+  function showColors() {
+    for (const [swatch, number] of swatches) {
+      swatch.style.background = toCss(getItemColor(number));
+    }
+    // With the color by kind, a stop has no color.
+    get("kind-list").classList.toggle("by-kind", !byStop);
+    get("color").textContent = byStop ? "Color by kind" : "Color by stop";
   }
 
   /** Return an extra, or undefined if the number is of an item. */
   const getExtra = (number) => bin.extras[number - bin.items.length];
   const getKind = (number) => getExtra(number)?.type ?? bin.items[number][0];
+  const getStop = (number) => bin.items[number]?.[4];
+  const getItemColor = (number) => {
+    if (getExtra(number)) return FIXED_COLOR;
+    const stop = getStop(number);
+    return byStop && stop ? getColor(STOPS.indexOf(stop), STOP_COLORS) : getColor(getKind(number));
+  };
+  /** Return what is hidden together: a type of extra, or a kind of item of one stop. */
+  const getGroup = (number) => {
+    const stop = getStop(number);
+    return stop ? getKind(number) + " of " + stop : getKind(number);
+  };
+  const nameStop = (stop) => (stop ? "Stop " + stop : "Without a stop");
   const getName = (number) => getExtra(number)?.name ?? data.kinds[bin.items[number][0]].name;
 
   // The lists
@@ -103,8 +144,9 @@
     }
 
     for (const item of data.unplaced) {
+      const text = item.size.join(TIMES) + (item.stop ? " \u00b7 stop " + item.stop : "");
       const row = make("li", item.count + TIMES + item.name + " ");
-      row.append(make("small", item.size.join(TIMES) + " \u00b7 " + item.reason));
+      row.append(make("small", text + " \u00b7 " + item.reason));
       get("unplaced-list").append(row);
     }
     get("unplaced").hidden = !left;
@@ -173,6 +215,7 @@
     ];
     const already = bin.extras.filter(({ type }) => type === "fixed").length;
     if (already) facts.splice(3, 0, already + " already there");
+    if (bin.door) facts.push("door " + DOORS[bin.door]);
     get("bin-data").textContent = facts.join(" \u00b7 ");
     get("view").setAttribute("aria-label", "3D view of " + bin.name + ": " + facts.join(", "));
     for (const [n, button] of get("bin-list").querySelectorAll("button").entries()) {
@@ -180,9 +223,15 @@
       if (n === number) button.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
 
-    const amounts = new Map();
+    get("order").textContent = bin.door ? LOADING : FROM_BELOW;
+
+    const hasStops = bin.items.some((item) => item[4]);
+    get("color").hidden = !hasStops;
+    get("kinds-title").textContent = hasStops ? "Stops and kinds of items" : "Kinds of items";
+    const groups = new Map(); // the numbers of what is in each one
     for (let n = 0; n < boxes.length; n++) {
-      amounts.set(getKind(n), (amounts.get(getKind(n)) || 0) + 1);
+      if (!groups.has(getGroup(n))) groups.set(getGroup(n), []);
+      groups.get(getGroup(n)).push(n);
     }
     // With the name, and what else is needed to tell it from the others.
     const kinds = [...new Set(bin.items.map(([kind]) => kind))].map((kind) => data.kinds[kind]);
@@ -192,29 +241,48 @@
       const text = sizes.size > 1 ? name + " " + size.join(TIMES) : name;
       return sizes.size < equal.length ? text + ", weight " + weight : text;
     };
-    get("kinds").open = amounts.size <= 12; // a very long list is in the way
+    // A very long list is in the way, but the stops are always there.
+    get("kinds").open = hasStops || groups.size <= 12;
     checks = [];
-    get("kind-list").replaceChildren(
-      ...[...amounts].map(([kind, amount]) => {
-        const label = make("label", undefined, "check");
-        const box = make("input");
-        box.type = "checkbox";
-        box.checked = true;
-        box.dataset.kind = kind;
-        checks.push([box, kind]);
-        box.addEventListener("change", () => {
-          if (box.checked) hidden.delete(kind);
-          else hidden.add(kind);
-          if (selected >= 0 && !isShown(selected)) selected = -1;
-          changed();
-        });
-        const text = EXTRAS[kind] ?? describe(data.kinds[kind]);
-        label.append(box, makeSwatch(kind), make("span", text), make("em", String(amount)));
-        const row = make("li");
-        row.append(label);
-        return row;
-      }),
-    );
+    swatches = [];
+    const makeCheck = (what, text, number, amount, stop) => {
+      const label = make("label", undefined, "check");
+      const box = make("input");
+      box.type = "checkbox";
+      box.checked = true;
+      box.dataset.kind = what;
+      checks.push([box, what, stop]);
+      box.addEventListener("change", () => {
+        if (box.checked) hidden.delete(what);
+        else hidden.add(what);
+        if (selected >= 0 && !isShown(selected)) selected = -1;
+        changed();
+      });
+      label.append(box, makeSwatch(number), make("span", text), make("em", String(amount)));
+      return label;
+    };
+    const parts = new Map(); // the rows of each stop
+    const others = [];
+    for (const [group, numbers] of groups) {
+      const [kind, stop] = [getKind(numbers[0]), getStop(numbers[0])];
+      const text = EXTRAS[kind] ?? describe(data.kinds[kind]);
+      const row = make("li");
+      row.append(makeCheck(group, text, numbers[0], numbers.length, stop));
+      if (!stop) others.push(row);
+      else parts.set(stop, [...(parts.get(stop) ?? []), row]);
+    }
+    // The last stop is loaded first.
+    const stops = [...parts].sort(([a], [b]) => b - a).map(([stop, kindRows]) => {
+      const inStop = bin.items.flatMap((item, n) => (item[4] === stop ? [n] : []));
+      const title = make("h3");
+      title.append(makeCheck(nameStop(stop), nameStop(stop), inStop[0], inStop.length));
+      const list = make("ul");
+      list.append(...kindRows);
+      const part = make("li", undefined, "stop");
+      part.append(title, list);
+      return part;
+    });
+    get("kind-list").replaceChildren(...stops, ...others);
 
     rows = places.map(([position, sides], n) => {
       const extra = getExtra(n);
@@ -224,7 +292,7 @@
       const weight = extra ? extra.weight : data.kinds[kind].weight;
       const heavy = weight === undefined ? "" : (kind === "shelf" ? ", holds " : ", weight ") + weight;
       button.append(
-        makeSwatch(kind),
+        makeSwatch(n),
         make("b", (extra ? "" : n + 1 + ". ") + getName(n)),
         make("small", "at " + position.join(", ")),
         make("small", "size " + sides.join(TIMES) + heavy),
@@ -235,17 +303,20 @@
       });
       return button;
     });
+    const getPart = (n) =>
+      getExtra(n) ? EXTRAS[getKind(n)] : hasStops ? nameStop(getStop(n)) : undefined;
     get("item-list").replaceChildren(
       ...rows.flatMap((button, n) => {
         const row = make("li");
         row.append(button);
-        const extra = getExtra(n);
-        if (!extra || getExtra(n - 1)?.type === extra.type) return [row];
+        const part = getPart(n);
+        if (!part || (n && getPart(n - 1) === part)) return [row];
         const title = make("li", undefined, "part");
-        title.append(make("h3", EXTRAS[extra.type]));
+        title.append(make("h3", part));
         return [title, row];
       }),
     );
+    showColors();
     get("step").max = bin.items.length;
     filterItems();
   }
@@ -267,7 +338,8 @@
   }
 
   function isShown(number) {
-    return (number < step || number >= bin.items.length) && !hidden.has(getKind(number));
+    const isIn = number < step || number >= bin.items.length;
+    return isIn && !hidden.has(getGroup(number)) && !hidden.has(nameStop(getStop(number)));
   }
 
   function select(number) {
@@ -275,7 +347,8 @@
     if (number < 0) return;
     // An item that is selected has to be visible.
     if (!getExtra(number)) step = Math.max(step, number + 1);
-    hidden.delete(getKind(number));
+    hidden.delete(getGroup(number));
+    hidden.delete(nameStop(getStop(number)));
   }
 
   function setStep(value) {
@@ -293,7 +366,10 @@
     get("step-text").textContent = step + " of " + total + (total === 1 ? " item" : " items");
     get("less").disabled = step === 0;
     get("more").disabled = step === total;
-    for (const [box, kind] of checks) box.checked = !hidden.has(kind);
+    for (const [box, what, stop] of checks) {
+      box.checked = !hidden.has(what);
+      box.disabled = stop !== undefined && hidden.has(nameStop(stop)); // it does nothing now
+    }
     rows.forEach((button, n) => {
       if (n === selected) button.setAttribute("aria-current", "true");
       else button.removeAttribute("aria-current");
@@ -309,7 +385,9 @@
         extra.type, extra.position, extra.size, extra.rotation,
       ];
       get("selected-title").textContent = (extra ? "" : selected + 1 + ". ") + name;
+      const stop = getStop(selected);
       const facts = {
+        ...(stop && { Stop: stop }),
         "From the left": position[0],
         "From the floor": position[1],
         "From the back": position[2],
@@ -325,7 +403,7 @@
       get("selected-data").replaceChildren(
         ...Object.entries(facts).flatMap(([term, value]) => [make("dt", term), make("dd", value)]),
       );
-      status = name + " selected, at " + position.join(", ");
+      status = name + " selected, at " + position.join(", ") + (stop ? ", stop " + stop : "");
 
       const row = rows[selected];
       const list = get("item-list");
@@ -551,6 +629,7 @@
   let clear = null;
   let frame = null;
   let zones = null;
+  let door = null;
   let needsBoxes = true;
   let isWaiting = false;
 
@@ -573,7 +652,10 @@
   function startDrawing() {
     boxProgram = makeProgram(VERTEX, FRAGMENT, ["place", "side", "color", "face", "mark"]);
     lineProgram = makeProgram(VERTEX_LINE, FRAGMENT_LINE, ["place"]);
-    [solid, clear, frame, zones] = [0, 0, 0, 0].map(() => ({ buffer: gl.createBuffer(), size: 0 }));
+    [solid, clear, frame, zones, door] = [0, 0, 0, 0, 0].map(() => ({
+      buffer: gl.createBuffer(),
+      size: 0,
+    }));
     needsBoxes = true;
   }
 
@@ -619,7 +701,32 @@
         const least = Math.min(alpha, stands ? 0.6 : 0.4);
         return [{ box, color: readColor("--shelf"), alpha: least, mark }];
       }
-      return [{ box, color: kind === "fixed" ? FIXED_COLOR : getColor(kind), alpha, mark }];
+      return [{ box, color: getItemColor(n), alpha, mark }];
+    });
+  }
+
+  const DOOR_OVER = 0.4; // how strong the door is where it is in front of an item
+
+  /** Return the four bars around the door. They are out of the bin, next to its edges. */
+  function listDoor(alpha) {
+    if (!bin.door) return [];
+    const [near, far] = [0.002, 0.024];
+    const axis = bin.door === "front" ? 2 : 0;
+    const across = 2 - axis;
+    const [wide, high] = [room[across], room[1]];
+    const start = bin.door === "left" ? -far : room[axis] + near;
+    const color = readColor("--door");
+    return [
+      [-far, -far, -near, high + far],
+      [wide + near, -far, wide + far, high + far],
+      [-near, -far, wide + near, -near],
+      [-near, high + near, wide + near, high + far],
+    ].map(([from, low, to, top]) => {
+      const box = [];
+      [box[axis], box[axis + 3]] = [start, start + far - near];
+      [box[across], box[across + 3]] = [from, to];
+      [box[1], box[4]] = [low, top];
+      return { box, color, alpha, mark: 0 };
     });
   }
 
@@ -659,6 +766,11 @@
     }
     send(solid, opaque, 15);
     send(clear, open, 15);
+    const bars = [];
+    for (const { box, color, alpha, mark } of [...listDoor(1), ...listDoor(DOOR_OVER)]) {
+      addBox(bars, box, color, alpha, mark);
+    }
+    send(door, bars, 15);
 
     const [w, h, d] = room;
     const out = 0.002; // so that it is not in the same place as the sides of the items
@@ -734,6 +846,21 @@
         gl.uniform4f(gl.getUniformLocation(lineProgram, "color"), ...color, alpha);
         gl.drawArrays(mode, start, size);
       };
+      gl.useProgram(boxProgram);
+      gl.uniformMatrix4fv(gl.getUniformLocation(boxProgram, "matrix"), false, matrix);
+      gl.uniform3f(gl.getUniformLocation(boxProgram, "edge"), ...readColor("--edge"));
+      gl.uniform3f(gl.getUniformLocation(boxProgram, "accent"), ...readColor("--mark"));
+      const paintDoor = (start) => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, door.buffer);
+        useNumbers([3, 3, 4, 4, 1]);
+        gl.drawArrays(gl.TRIANGLES, start, door.size / 2);
+      };
+      if (door.size) {
+        // First of all, so that the items are over it. At the end it is painted again,
+        // clear, where it is in front of them.
+        paintDoor(0);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+      }
       gl.useProgram(lineProgram);
       gl.uniformMatrix4fv(gl.getUniformLocation(lineProgram, "matrix"), false, matrix);
       gl.bindBuffer(gl.ARRAY_BUFFER, frame.buffer);
@@ -741,9 +868,6 @@
       paintLines(gl.TRIANGLES, 0, 6, readColor("--floor"), 1);
       paintLines(gl.LINES, 6, 24, readColor("--frame"), 1);
       gl.useProgram(boxProgram);
-      gl.uniformMatrix4fv(gl.getUniformLocation(boxProgram, "matrix"), false, matrix);
-      gl.uniform3f(gl.getUniformLocation(boxProgram, "edge"), ...readColor("--edge"));
-      gl.uniform3f(gl.getUniformLocation(boxProgram, "accent"), ...readColor("--mark"));
       for (const group of [solid, clear]) {
         // What is clear does not hide what is behind it.
         gl.depthMask(group === solid);
@@ -751,8 +875,17 @@
         useNumbers([3, 3, 4, 4, 1]);
         gl.drawArrays(gl.TRIANGLES, 0, group.size);
       }
+      gl.depthMask(true);
+      if (door.size) {
+        // Only what is nearest, or its sides would be one over another.
+        gl.colorMask(false, false, false, false);
+        paintDoor(door.size / 2);
+        gl.colorMask(true, true, true, true);
+        gl.depthFunc(gl.LEQUAL);
+        paintDoor(door.size / 2);
+        gl.depthFunc(gl.LESS);
+      }
       if (zones.size) {
-        gl.depthMask(true);
         gl.useProgram(lineProgram);
         gl.bindBuffer(gl.ARRAY_BUFFER, zones.buffer);
         useNumbers([3]);
@@ -875,13 +1008,13 @@
     };
 
     const [edge, accent] = [toByte(readColor("--edge")), toByte(readColor("--mark"))];
-    const paintBox = ({ box, color, alpha, mark }) => {
+    const paintBox = ({ box, color, alpha, mark }, isDoor = false) => {
       for (let axis = 0; axis < 3; axis++) {
         const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
         for (const end of [0, 1]) {
           const place = box[axis + 3 * end];
           const isInFront = end ? view.eye[axis] > place : view.eye[axis] < place;
-          if (alpha === 1 && !isInFront) continue;
+          if ((alpha === 1 || isDoor) && !isInFront) continue;
           const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([i, j]) => {
             const corner = [];
             corner[axis] = place;
@@ -897,6 +1030,9 @@
       }
     };
 
+    // As with WebGL: the door goes under everything, and at the end over it, but clear.
+    for (const bar of listDoor(1)) paintBox(bar, true);
+    nearness.fill(0);
     const [w, h, d] = room;
     const out = 0.002;
     const floor = toByte(readColor("--floor"));
@@ -904,7 +1040,7 @@
     paintSide(ground, floor, 1, floor, 0);
 
     const list = listBoxes();
-    list.filter(({ alpha }) => alpha === 1).forEach(paintBox);
+    list.filter(({ alpha }) => alpha === 1).forEach((one) => paintBox(one));
     const frameColor = toByte(readColor("--frame"));
     for (let axis = 0; axis < 3; axis++) {
       for (const [i, j] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
@@ -918,7 +1054,8 @@
         paintLine(...ends, frameColor);
       }
     }
-    list.filter(({ alpha }) => alpha < 1).forEach(paintBox);
+    list.filter(({ alpha }) => alpha < 1).forEach((one) => paintBox(one));
+    for (const bar of listDoor(DOOR_OVER)) paintBox(bar, true);
     for (const { lines, isStrong } of listZones()) {
       const color = isStrong ? accent : toByte(readColor("--zone"));
       const cover = isStrong ? 1 : selected < 0 ? 0.8 : 0.3;
@@ -972,6 +1109,84 @@
       label.style.transform =
         "translate(" + atX.toFixed(1) + "px," + atY.toFixed(1) + "px) translate(-50%,-50%)";
     });
+    placeDoorLabel(matrix);
+  }
+
+  const doorLabel = make("span", "Door", "door");
+  get("labels").append(doorLabel);
+
+  /** Put the word next to the door, where it covers nothing. */
+  function placeDoorLabel(matrix) {
+    doorLabel.hidden = !bin.door;
+    if (!bin.door) return;
+    const [w, h, d] = room;
+    const middle = toScreen(matrix, [w / 2, h / 2, d / 2]);
+    const [halfWide, halfHigh] = [doorLabel.offsetWidth / 2, doorLabel.offsetHeight / 2];
+    const area = stage.getBoundingClientRect();
+    const taken = [...labels, get("views"), get("zoom")]
+      .filter((element) => !element.hidden)
+      .map((element) => element.getBoundingClientRect());
+    const at = (x, y, z) => toScreen(matrix, [x * w, y * h, z * d]);
+    const sides = [0, 1, 2].flatMap((axis) =>
+      [0, 1].map((end) =>
+        [[0, 0], [1, 0], [1, 1], [0, 1]].map(([i, j]) => {
+          const corner = [];
+          [corner[axis], corner[(axis + 1) % 3], corner[(axis + 2) % 3]] = [end, i, j];
+          return at(...corner);
+        }),
+      ),
+    );
+    const isOverBin = (x, y) =>
+      sides.some((corners) => {
+        const turns = corners.map(([a, b], n) => {
+          const [c, e] = corners[(n + 1) % 4];
+          return (c - a) * (y - b) - (e - b) * (x - a);
+        });
+        return turns.every((one) => one >= 0) || turns.every((one) => one <= 0);
+      });
+
+    const keep = (value, half, most) => Math.max(half + 3, Math.min(most - half - 3, value));
+    /** Return how much is under the word when its middle is at a point. */
+    const measure = (x, y) => {
+      let covered = 0;
+      for (const i of [-1, 0, 1]) {
+        for (const j of [-1, 0, 1]) covered += isOverBin(x + i * halfWide, y + j * halfHigh);
+      }
+      for (const other of taken) {
+        const isApart =
+          other.right - area.left < x - halfWide - 2 || other.left - area.left > x + halfWide + 2 ||
+          other.bottom - area.top < y - halfHigh - 2 || other.top - area.top > y + halfHigh + 2;
+        if (!isApart) covered += 10;
+      }
+      return covered;
+    };
+    // Along the edges of the door, first above: how far across, and how high. From each
+    // place it goes away from the bin, or else only to one side, up or down.
+    const places = [
+      [0.5, 1], [0.25, 1], [0.75, 1], [0, 1], [1, 1], [0, 0.75], [1, 0.75],
+      [0, 0.25], [1, 0.25], [0, 0], [1, 0], [0.25, 0], [0.75, 0], [0.5, 0],
+    ].flatMap(([across, up]) => {
+      const [left, top] =
+        bin.door === "front" ? at(across, up, 1) : at(bin.door === "left" ? 0 : 1, up, across);
+      const [toX, toY] = [left - middle[0], top - middle[1]];
+      const far = Math.hypot(toX, toY) || 1;
+      return [[toX / far, toY / far], [Math.sign(toX), 0], [0, Math.sign(toY)]].map(([x, y]) => {
+        const space = 16 + Math.abs(x) * halfWide + Math.abs(y) * halfHigh;
+        return [
+          keep(left + x * space, halfWide, stage.clientWidth),
+          keep(top + y * space, halfHigh, stage.clientHeight),
+        ];
+      });
+    });
+    let best = places[0];
+    let least = Infinity;
+    for (const place of places) {
+      const covered = measure(...place);
+      if (covered < least) [best, least] = [place, covered];
+      if (!covered) break;
+    }
+    doorLabel.style.transform =
+      "translate(" + best[0].toFixed(1) + "px," + best[1].toFixed(1) + "px) translate(-50%,-50%)";
   }
 
   /** Return the item that is under a point of the view, or -1. */
@@ -1018,7 +1233,8 @@
     const tip = get("tip");
     tip.hidden = number < 0;
     if (number >= 0) {
-      tip.textContent = getName(number);
+      const stop = getStop(number);
+      tip.textContent = getName(number) + (stop ? ", stop " + stop : "");
       const area = stage.getBoundingClientRect();
       const left = Math.min(event.clientX - area.left + 14, area.width - tip.offsetWidth - 4);
       const top = Math.min(event.clientY - area.top + 14, area.height - tip.offsetHeight - 4);
@@ -1138,6 +1354,11 @@
       seeThrough = event.target.checked;
       changed();
     });
+    get("color").addEventListener("click", () => {
+      byStop = !byStop;
+      showColors();
+      changed();
+    });
     get("clear").addEventListener("click", () => {
       const row = rows[selected];
       select(-1);
@@ -1148,7 +1369,10 @@
     window.addEventListener("hashchange", readAddress);
     new ResizeObserver(draw).observe(stage);
     window.addEventListener("resize", draw);
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      needsBoxes = true; // the door and the shelves have a color of the theme
+      draw();
+    });
     canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
     canvas.addEventListener("webglcontextrestored", () => {
       startDrawing();

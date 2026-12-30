@@ -4,9 +4,10 @@ It goes through the sets of boxes from the most volume to the least, and for eac
 through the sets of containers from the cheapest. The first plan that it finds is the
 best one, if everything before it was impossible for sure.
 
-Impossible always means without physical rules, and then it is also impossible with
-them. When there is a packing but it breaks the rules, another one could follow them,
-so nothing is known about that combination and nothing after it counts as proved.
+Impossible always means without physical rules and without looking for an order to load,
+and then it is also impossible with them. When there is a packing but it breaks the
+rules, another one could follow them, so nothing is known about that combination and
+nothing after it counts as proved.
 """
 
 from collections import defaultdict
@@ -16,8 +17,10 @@ from heapq import heappop, heappush
 from itertools import islice
 
 from .._spaces import Space
+from ..models import Door
 from .bounds import Bounds, get_capacities, get_lowest_cost, get_rooms
 from .budget import Budget, BudgetExhausted
+from .doors import share_stops, turn
 from .feasibility import Spot, find_packings
 from .problem import Box, Container, Load, Placed, Plan, Problem, Size, accepts
 
@@ -75,8 +78,10 @@ class _Search:
         self.kept = 0  # see MOST_KEPT
 
         # Each group of boxes is looked at once for all the containers that are the same
-        # inside, by the number of the first one.
-        insides = [(c.size, c.fixed, c.levels, c.taken) for c in problem.containers]
+        # inside, by the number of the first one. The door counts for the rules.
+        insides = [
+            (c.size, c.fixed, c.levels, c.taken, c.door) for c in problem.containers
+        ]
         self.places = [insides.index(inside) for inside in insides]
         self.packable: dict[tuple[int, tuple[tuple[Size, ...], ...]], bool] = {}
         self.packings: dict[tuple[int, Content], tuple[Placed, ...] | None] = {}
@@ -326,12 +331,47 @@ class _Search:
         placed = [Placed(n, *spot) for n, spot in zip(by_sizes, spots, strict=True)]
         container = self.problem.containers[place]
         has_limits = any(level.max_weight is not None for level in container.levels)
-        if self.problem.has_physics or has_limits:
+        has_rules = self.problem.has_physics or has_limits
+        if not has_rules and container.door is None:
+            return tuple(placed)
+
+        for option in _mirror(placed, container):
+            if not has_rules:
+                if loaded := self._make_loadable(container, option):
+                    return tuple(loaded)
+            # The physical rules need this. The order to load is tried without it, and
+            # then with it: to fall can open some ways, and close others.
             self.budget.spend((len(container.taken) + len(placed)) ** 2)
-            placed = _drop(placed, container.taken)
-            if not follows_rules(self.problem, placed, container):
-                return None
-        return tuple(placed)
+            loaded = self._make_loadable(container, _drop(option, container.taken))
+            if loaded and follows_rules(self.problem, loaded, container):
+                return tuple(loaded)
+        return None
+
+    def _make_loadable(
+        self, container: Container, placed: list[Placed]
+    ) -> list[Placed] | None:
+        """Exchange boxes of the same sizes, so that there is an order to load them.
+
+        Return None if no way was found. Without a door they stay as they are.
+        """
+        if container.door is None:
+            return placed
+        boxes = self.problem.boxes
+        turned = [turn(container.door, p.region) for p in placed]
+        shapes = [boxes[p.box].sizes for p in placed]
+        kinds = [shapes.index(shape) for shape in shapes]
+        stops = share_stops(
+            turned, kinds, [boxes[p.box].stop for p in placed], self.budget
+        )
+        if stops is None:
+            return None
+        waiting: defaultdict[tuple[int, int], list[int]] = defaultdict(list)
+        for p, kind in zip(reversed(placed), reversed(kinds), strict=True):
+            waiting[kind, boxes[p.box].stop].append(p.box)
+        return [
+            p._replace(box=waiting[kind, stop].pop())
+            for p, kind, stop in zip(placed, kinds, stops, strict=True)
+        ]
 
 
 class _Sharing:
@@ -431,6 +471,25 @@ class _Sharing:
 
 
 # The physical rules
+
+
+def _mirror(placed: list[Placed], container: Container) -> Iterator[list[Placed]]:
+    """Yield a packing, and the ones like it that can be better with a door.
+
+    The feasibility search does not give them, because without a door they are the same.
+    What is taken has no mirror image.
+    """
+    yield placed
+    if container.door is None or container.taken:
+        return
+    width, height, depth = container.size
+    upside_down = [p._replace(y=height - p.y - p.height) for p in placed]
+    yield upside_down
+    for option in (placed, upside_down):
+        if container.door is Door.FRONT:
+            yield [p._replace(z=depth - p.z - p.depth) for p in option]
+        else:
+            yield [p._replace(x=width - p.x - p.width) for p in option]
 
 
 def _drop(placed: Sequence[Placed], taken: Sequence[Space]) -> list[Placed]:

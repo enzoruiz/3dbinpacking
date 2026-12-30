@@ -1,7 +1,7 @@
 """What no plan can do better than.
 
-The bounds forget the physical rules. The rules only take plans away, so what no plan
-can do without them, no plan can do with them.
+The bounds forget the physical rules and the order to load the boxes. The rules only
+take plans away, so what no plan can do without them, no plan can do with them.
 """
 
 from collections.abc import Iterable, Sequence

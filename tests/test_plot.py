@@ -7,7 +7,7 @@ from decimal import Decimal
 import matplotlib
 import pytest
 
-from py3dbp import Bin, Item, Rotation, Shelf, Space
+from py3dbp import Bin, Door, Item, Rotation, Shelf, Space
 from py3dbp.result import PackedBin, Placement
 
 matplotlib.use("Agg")
@@ -130,3 +130,68 @@ def test_what_is_in_the_bin_is_drawn_too():
         (min(map(min, axis)), max(map(max, axis))) for axis in zip(*ends, strict=True)
     ]
     assert sides == [(5, 9), (0, 7), (5, 8)]
+
+
+def get_sides(line):
+    return [(min(axis), max(axis)) for axis in line.get_data_3d()]
+
+
+@pytest.mark.parametrize(
+    ("door", "sides"),
+    [
+        (Door.FRONT, [(0, 9), (7, 7), (0, 8)]),
+        (Door.LEFT, [(0, 0), (0, 7), (0, 8)]),
+        (Door.RIGHT, [(9, 9), (0, 7), (0, 8)]),
+    ],
+)
+def test_the_door_is_a_frame_with_its_name(tmp_path, door, sides):
+    packed = PackedBin(
+        Bin("bin", 9, 8, 7, door=door), (place(Item("a", 1, 1, 1), 0, 0, 0),)
+    )
+    axes = packed.plot().axes[0]
+    (frame,) = axes.lines
+    assert get_sides(frame) == sides
+    # Behind the items, so that it does not cover them.
+    (items,) = (c for c in axes.collections if isinstance(c, Poly3DCollection))
+    assert frame.get_zorder() < items.get_zorder()
+    assert [text.get_text() for text in axes.texts] == ["a", "Door"]
+    assert axes.get_legend() is None
+    axes.figure.savefig(tmp_path / "bin.png")
+
+
+def test_the_stops_have_a_color_and_a_legend(tmp_path):
+    stops = [3, 3, 2, 1]
+    items = [Item(f"{n}", 1, 1, 1, stop=stop) for n, stop in enumerate(stops)]
+    truck = Bin(
+        "truck", 1, 1, 5, door=Door.FRONT, fixed=[place(Item("f", 1, 1, 1), 0, 0, 4)]
+    )
+    packed = PackedBin(
+        truck, tuple(place(item, 0, 0, n) for n, item in enumerate(items))
+    )
+    figure = packed.plot()
+    axes = figure.axes[0]
+    legend = axes.get_legend()
+    assert [text.get_text() for text in legend.get_texts()] == [
+        *("Stop 3", "Stop 2", "Stop 1")
+    ]
+    in_legend = [tuple(patch.get_facecolor()[:3]) for patch in legend.get_patches()]
+    assert len(set(in_legend)) == 3
+
+    (boxes,) = (c for c in axes.collections if isinstance(c, Poly3DCollection))
+    faces = boxes._facecolor3d[:, :3]
+    drawn = [faces[n * 6 : n * 6 + 6] for n in range(5)]
+    assert (drawn[0] == drawn[1]).all()
+    for n, color in ((0, in_legend[0]), (2, in_legend[1]), (3, in_legend[2])):
+        for face in drawn[n]:  # the light changes only how dark it is
+            assert face / max(face) == pytest.approx(
+                [value / max(color) for value in color], abs=0.02
+            )
+    figure.savefig(tmp_path / "truck.png")
+
+
+def test_without_a_door_the_figure_has_no_door_and_no_legend():
+    packed = PackedBin(Bin("bin", 9, 8, 7), (place(Item("a", 1, 1, 1), 0, 0, 0),))
+    axes = packed.plot().axes[0]
+    assert list(axes.lines) == []
+    assert axes.get_legend() is None
+    assert [text.get_text() for text in axes.texts] == ["a"]

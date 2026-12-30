@@ -21,7 +21,8 @@ from math import gcd, lcm, prod
 from typing import NamedTuple
 
 from .._spaces import Space, cut, subtract
-from ..models import Bin, Goal, Item
+from ..models import Bin, Door, Goal, Item
+from .doors import get_shadow
 
 Size = tuple[int, int, int]
 
@@ -37,6 +38,7 @@ class Box:
     max_load: Fraction | None  # in the unit of weight
     group: int | None  # only if there is a rule about it
     only_in: frozenset[str] | None  # the names of the containers
+    stop: int  # where they go out: 0 if there are no stops
     items: tuple[int, ...]  # where they are in the list of the caller
 
     @property
@@ -86,6 +88,7 @@ class Container:
     levels: tuple[Level, ...]  # the lowest first
     taken: tuple[Space, ...]  # all that is not empty, in parts that do not overlap
     spaces: tuple[Space, ...]  # the largest empty ones, as in py3dbp._spaces
+    door: Door | None  # what the fixed ones close for the new ones is also taken
 
     @property
     def count(self) -> int:
@@ -153,6 +156,15 @@ class Problem:
             box.group is not None or box.only_in is not None for box in self.boxes
         )
 
+    @property
+    def has_doors(self) -> bool:
+        return any(container.door is not None for container in self.containers)
+
+    @property
+    def has_stops(self) -> bool:
+        """Tell if some boxes go out before others."""
+        return len({box.stop for box in self.boxes}) > 1
+
     def are_apart(self, one: Box, other: Box) -> bool:
         return one.group is not None and other.group in self.rivals[one.group]
 
@@ -186,7 +198,7 @@ def holds(container: Container, box: Box) -> bool:
     )
 
 
-def _get_unit(values: Iterable[Fraction]) -> Fraction:
+def get_unit(values: Iterable[Fraction]) -> Fraction:
     """Return the largest number that divides all the others exactly."""
     known = [value for value in values if value]
     if not known:
@@ -203,6 +215,7 @@ _Same = tuple[
     Fraction | None,
     int | None,
     frozenset[str] | None,
+    int,
 ]
 
 
@@ -217,6 +230,7 @@ class _Kind(NamedTuple):
     zones: tuple[Space, ...]
     name: str | None
     refused: frozenset[int]
+    door: Door | None
 
 
 def make_problem(
@@ -236,9 +250,9 @@ def make_problem(
             lengths += [shelf.height, shelf.thickness]
         for zone in bin.blocked:
             lengths += [*zone.position, *zone.size]
-    length = _get_unit(Fraction(side) for side in lengths)
-    heaviness = _get_unit(Fraction(item.weight) for item in everything)
-    price = _get_unit(Fraction(bin.cost) for bin in bins)
+    length = get_unit(Fraction(side) for side in lengths)
+    heaviness = get_unit(Fraction(item.weight) for item in everything)
+    price = get_unit(Fraction(bin.cost) for bin in bins)
 
     def to_units(size: tuple[Decimal, Decimal, Decimal]) -> Size:
         width, height, depth = (int(Fraction(side) / length) for side in size)
@@ -273,7 +287,8 @@ def make_problem(
             group = None if item.group is None else groups.get(item.group)
             only_in = None if item.only_in is None else names.intersection(item.only_in)
             shape = tuple(sorted(sizes))
-            key = shape, weight, item.stackable, max_load, group, only_in
+            stop = item.stop or 0
+            key = shape, weight, item.stackable, max_load, group, only_in, stop
             same.setdefault(key, []).append(n)
         return tuple(
             Box(key[0], prod(key[0][0]), *key[1:], tuple(numbers))
@@ -317,6 +332,7 @@ def make_problem(
             tuple(sorted(zones)),
             bin.name if bin.name in needed else None,
             frozenset(refused),
+            bin.door,
         )
         same_bins.setdefault(key, []).append(n)
 
@@ -380,7 +396,13 @@ def _make_container(
             for level in levels
         ]
 
-    for zone in kind.zones:
+    # Nothing new can go behind a fixed box, so that room is like a blocked zone.
+    shadows = [
+        get_shadow(kind.door, placed.region, kind.size)
+        for placed in kind.fixed
+        if kind.door is not None
+    ]
+    for zone in (*kind.zones, *shadows):
         parts = [zone]
         for region in taken:
             parts = [left for part in parts for left in subtract(part, region)]
@@ -404,6 +426,7 @@ def _make_container(
         levels=tuple(levels),
         taken=tuple(taken),
         spaces=tuple(spaces),
+        door=kind.door,
     )
 
 

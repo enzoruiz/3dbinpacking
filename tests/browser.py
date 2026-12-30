@@ -174,9 +174,12 @@ class Browser:
 
     def type(self, name):
         """Press one of the keyboard, such as "a" or "Escape"."""
-        text = name if len(name) == 1 else ""
-        self.call("Input.dispatchKeyEvent", type="keyDown", key=name, text=text)
-        self.call("Input.dispatchKeyEvent", type="keyUp", key=name)
+        text = "\r" if name == "Enter" else name if len(name) == 1 else ""
+        # Without its number, these do nothing to what has the focus.
+        number = {"Tab": 9, "Enter": 13, " ": 32}.get(name, 0)
+        options = {"key": name, "windowsVirtualKeyCode": number}
+        self.call("Input.dispatchKeyEvent", type="keyDown", text=text, **options)
+        self.call("Input.dispatchKeyEvent", type="keyUp", **options)
         self.wait()
 
     def photo(self, path):

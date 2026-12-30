@@ -1,10 +1,13 @@
 """Why an item has no place."""
 
+from collections.abc import Iterator
+from decimal import Decimal
 from enum import Enum
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from .models import Bin, Item, Space, find_on_shelf
+from ._numbers import add
+from .models import Bin, Door, Item, Space, find_on_shelf
 
 if TYPE_CHECKING:
     from .result import PackingResult
@@ -71,11 +74,15 @@ def _find_certain_reason(item: Item, rooms: dict[Bin, list[_Room]]) -> Reason | 
 
 
 def _get_rooms(bin: Bin) -> list[_Room]:
-    """Return the empty spaces of a bin before anything new goes in."""
+    """Return the empty spaces of a bin before anything new goes in.
+
+    With a door, only the ones that have a way to it.
+    """
     from .result import PackedBin
 
     rooms = []
-    for space in PackedBin(bin, ()).empty_spaces():
+    closed = (*bin.blocked, *_find_closed(bin))
+    for space in PackedBin(bin, ())._find_empty_spaces(closed):
         limits = []
         if bin.max_weight is not None:
             fixed = (Fraction(p.item.weight) for p in bin.fixed)
@@ -92,3 +99,25 @@ def _get_rooms(bin: Bin) -> list[_Room]:
             limits.append(Fraction(shelf.max_weight) - sum(on_it))
         rooms.append((space, min(limits, default=None)))
     return rooms
+
+
+def _find_closed(bin: Bin) -> Iterator[Space]:
+    """Return the room behind each fixed item, as it is seen from the door.
+
+    It has to agree with get_shadow(), which does it in the units of the search.
+    """
+    if bin.door is None:
+        return
+    for placement in bin.fixed:
+        x, y, z = placement.position
+        width, height, depth = placement.size
+        if bin.door is Door.FRONT:
+            position, size = (x, y, Decimal(0)), (width, height, z)
+        elif bin.door is Door.RIGHT:
+            position, size = (Decimal(0), y, z), (x, height, depth)
+        else:
+            end = add(x, width)
+            room = add(bin.width, end.copy_negate())
+            position, size = (end, y, z), (room, height, depth)
+        if min(size) > 0:
+            yield Space(position, size)

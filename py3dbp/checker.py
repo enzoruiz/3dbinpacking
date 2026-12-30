@@ -11,8 +11,8 @@ from decimal import Decimal
 from fractions import Fraction
 from math import lcm
 
-from .models import Bin, Goal, Placement, Space
-from .result import PackedBin, PackingResult
+from .models import Bin, Door, Goal, Placement, Space
+from .result import BinChoice, PackedBin, PackingResult
 
 # In whole numbers: the lowest corner, then the opposite one.
 Region = tuple[int, int, int, int, int, int]
@@ -75,6 +75,42 @@ def find_bin_problems(
     return _find_problems(bin, packed_bin.placements, Fraction(str(min_support)))
 
 
+def find_choice_problems(choice: BinChoice) -> list[str]:
+    """Return the readable problems of a choice of sizes, or an empty list."""
+    problems = []
+    if len(choice.bins) > choice.sizes:
+        problems.append(f"{choice.sizes} sizes asked for, but {len(choice.bins)} given")
+    for bin, times in Counter(choice.bins).items():
+        if times > 1:
+            problems.append(f"bin {bin.name}: it is {times} times in the choice")
+        if bin not in choice.candidates:
+            problems.append(f"bin {bin.name}: it is not one of the candidates")
+
+    chosen = set(choice.bins)
+    used = set()
+    if len(choice.results) != len(choice.orders):
+        problems.append(
+            f"{len(choice.orders)} orders given, but {len(choice.results)} results"
+        )
+    for n, (order, result) in enumerate(
+        zip(choice.orders, choice.results, strict=False)
+    ):
+        found = find_problems(result)
+        if Counter(order) != Counter(result.items):
+            found.append("its result is for other items")
+        for bin in dict.fromkeys(packed.bin for packed in result.bins):
+            if bin not in chosen:
+                found.append(f"bin {bin.name}: it was not chosen")
+        if not result.unplaced:
+            used |= {packed.bin for packed in result.bins}
+        problems += [f"order {n}: {problem}" for problem in found]
+
+    for bin in choice.bins:
+        if bin not in used:
+            problems.append(f"bin {bin.name}: no complete order needs it")
+    return problems
+
+
 def find_empty_bin_problems(bin: Bin) -> list[str]:
     """Return the readable problems of a bin before anything new goes in."""
     return _find_problems(bin, (), Fraction(0))
@@ -85,7 +121,8 @@ def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> lis
     size, regions, shelves, zones = _measure(bin, placements)
     floors = {0, *(region[4] for region in shelves)}
     contacts: Contacts = []
-    if support > 0 or any(p.item.max_weight_on_top is not None for p in placements):
+    has_limits = any(p.item.max_weight_on_top is not None for p in placements)
+    if support > 0 or has_limits or bin.door is not None:
         contacts = _find_contacts(regions, floors)
 
     first_new = len(bin.fixed)  # the fixed ones do not need support
@@ -103,6 +140,8 @@ def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> lis
         ),
         *_check_stackable(placements, regions, shelves),
         *_check_weight_on_top(placements, regions, contacts),
+        *_check_ways(bin, placements, regions, size),
+        *_check_turns(bin, placements, contacts),
     ]
 
 
@@ -315,6 +354,68 @@ def _check_weight_on_top(
                 f"{_describe(placements[n])} holds more weight than its limit "
                 f"of {placements[n].item.max_weight_on_top:f}"
             )
+
+
+def _check_ways(
+    bin: Bin,
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    size: Sequence[int],
+) -> Iterator[str]:
+    """Load the new items in order, and look for one that cannot get to its place."""
+    if bin.door is None:
+        return
+
+    # The room between each item and the door, as wide and as high as the item.
+    movers = []
+    ways: list[Region] = []
+    for n in range(len(bin.fixed), len(placements)):
+        x1, y1, z1, x2, y2, z2 = regions[n]
+        if bin.door is Door.FRONT:
+            way = x1, y1, z2, x2, y2, size[2]
+        elif bin.door is Door.RIGHT:
+            way = x2, y1, z1, size[0], y2, z2
+        else:
+            way = 0, y1, z1, x1, y2, z2
+        if way[0] < way[3] and way[2] < way[5]:  # it is not next to the door
+            movers.append(n)
+            ways.append(way)
+
+    for number, other in sorted(_find_pairs(ways, regions)):
+        n = movers[number]
+        if other < n:  # the fixed ones are the first, so they are always in
+            yield (
+                f"{_describe(placements[n])} cannot go in: "
+                f"{_describe(placements[other])} is in its way"
+            )
+
+
+def _check_turns(
+    bin: Bin, placements: Sequence[Placement], contacts: Contacts
+) -> Iterator[str]:
+    """Look for new items that go in before one under them, or of a later stop."""
+    if bin.door is None:
+        return
+
+    first: tuple[int, Placement] | None = None  # the lowest stop until now
+    for n in range(len(bin.fixed), len(placements)):
+        placement = placements[n]
+        for under, _ in contacts[n]:
+            if under > n:
+                yield (
+                    f"{_describe(placement)} goes in before "
+                    f"{_describe(placements[under])}, which is under it"
+                )
+        stop = placement.item.stop
+        if stop is None:
+            continue
+        if first is not None and first[0] < stop:
+            yield (
+                f"{_describe(first[1])} of stop {first[0]} goes in before "
+                f"{_describe(placement)} of stop {stop}"
+            )
+        if first is None or stop < first[0]:
+            first = stop, placement
 
 
 def _describe(placement: Placement) -> str:

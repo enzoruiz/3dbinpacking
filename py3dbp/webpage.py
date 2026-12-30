@@ -32,7 +32,9 @@ def make_result_page(result: "PackingResult") -> str:
         "isOptimal": result.is_optimal,
     }
     reasons = result.unplaced_reasons
-    unplaced = Counter((_get_kind(item), reasons[item]) for item in result.unplaced)
+    unplaced = Counter(
+        (_get_kind(item), item.stop, reasons[item]) for item in result.unplaced
+    )
     return _make_page("Packing result", result.bins, summary, unplaced)
 
 
@@ -44,7 +46,7 @@ def _make_page(
     title: str,
     bins: Sequence["PackedBin"],
     summary: dict[str, Any] | None,
-    unplaced: Counter[tuple[Kind, Reason]],
+    unplaced: Counter[tuple[Kind, int | None, Reason]],
 ) -> str:
     kinds: dict[Kind, int] = {}
     for packed in bins:
@@ -57,8 +59,13 @@ def _make_page(
         "kinds": [_describe_kind(kind) for kind in kinds],
         "bins": [_describe_bin(packed, kinds) for packed in bins],
         "unplaced": [
-            {**_describe_kind(kind), "count": count, "reason": reason.value}
-            for (kind, reason), count in unplaced.items()
+            {
+                **_describe_kind(kind),
+                "count": count,
+                "reason": reason.value,
+                **({} if stop is None else {"stop": stop}),
+            }
+            for (kind, stop, reason), count in unplaced.items()
         ],
     }
 
@@ -88,12 +95,15 @@ def _make_page(
 
 def _describe_bin(packed: "PackedBin", kinds: dict[Kind, int]) -> dict[str, Any]:
     bin = packed.bin
-    # From the bottom up, so that each item comes after the ones below it.
-    placements = sorted(
-        packed.placements, key=lambda p: (p.position[1], p.position[2], p.position[0])
-    )
+    placements = list(packed.placements)
+    if bin.door is None:
+        # From the bottom up, so that each item comes after the ones below it.
+        placements.sort(key=lambda p: (p.position[1], p.position[2], p.position[0]))
+    stops = get_stops(packed)
+    # The stops are only for a bin with a door. Without one, nothing says it has none.
     return {
         "name": bin.name,
+        **({} if bin.door is None else {"door": bin.door.value}),
         "size": _write_all(bin.size),
         "weight": _write(packed.total_weight),
         "maxWeight": None if bin.max_weight is None else _write(bin.max_weight),
@@ -104,8 +114,9 @@ def _describe_bin(packed: "PackedBin", kinds: dict[Kind, int]) -> dict[str, Any]
                 _write_all(placement.position),
                 _write_all(placement.size),
                 placement.rotation.name,
+                *([] if stops[n] is None else [stops[n]]),
             ]
-            for placement in placements
+            for n, placement in enumerate(placements)
         ],
         "extras": [
             *map(_describe_fixed, bin.fixed),
@@ -113,6 +124,12 @@ def _describe_bin(packed: "PackedBin", kinds: dict[Kind, int]) -> dict[str, Any]
             *map(_describe_zone, bin.blocked),
         ],
     }
+
+
+def get_stops(packed: "PackedBin") -> list[int | None]:
+    """Return the stop of each placement. Without a door, the stops mean nothing."""
+    has_door = packed.bin.door is not None
+    return [p.item.stop if has_door else None for p in packed.placements]
 
 
 def _describe_fixed(placement: Placement) -> dict[str, Any]:

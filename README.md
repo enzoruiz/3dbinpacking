@@ -1,7 +1,7 @@
 # py3dbp: 3D bin packing for Python
 
 [![CI](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml/badge.svg)](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/badge/pypi-v2.1.0-blue)](https://pypi.org/project/py3dbp/)
+[![PyPI](https://img.shields.io/badge/pypi-v2.2.0-blue)](https://pypi.org/project/py3dbp/)
 [![Python versions](https://img.shields.io/pypi/pyversions/py3dbp)](https://pypi.org/project/py3dbp/)
 
 You have some items and some boxes. py3dbp tells you which boxes to use and where to put each item, and shows it to you in 3D.
@@ -9,8 +9,10 @@ You have some items and some boxes. py3dbp tells you which boxes to use and wher
 ![A box that is filled step by step, and then turns](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/step-by-step.gif)
 
 - **Fewer or cheaper boxes.** It looks for the packing that costs you less.
+- **The right boxes to buy.** Give it your past orders, and it tells you which sizes to have.
 - **Real rules.** Weight limits, fragile items, items that stay upright, nothing in the air, and items that go together or apart.
 - **Real bins.** Shelves, room to walk, and what is already inside.
+- **Real routes.** Say where the door of the truck is and where each item goes out, and get the order to load.
 - **Results you can trust.** Each one is checked before you get it, and you know if it is proved to be the best.
 - **Easy to see.** One web page shows where everything goes, also to people who do not use Python.
 
@@ -97,7 +99,8 @@ It is a single file that works without internet and without Python. **Send it to
 | --- | --- |
 | Turn the box | Drag with the mouse or one finger |
 | Zoom | Use the wheel or two fingers |
-| Follow the packing | Move **Step by step**: the items appear one by one, from the bottom up |
+| Follow the packing | Move **Step by step**: the items appear one by one, from the bottom up. With a door, in the order to load them |
+| See each stop | With stops, each one has its color. Hide a stop to see the truck after it. **Color by kind** shows what each item is |
 | Find an item | Click it, in the box or in the list. You can also search it by name |
 | See behind | Hide some kinds of items, or choose **See through** |
 
@@ -109,7 +112,7 @@ The buttons **Front**, **Side** and **Top** show the box as on a plan:
 
 ![The box from above](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/from-the-top.png)
 
-For a page with only one box, use `result.bins[0].to_html()`. If you need an image for a document, `result.bins[0].plot()` draws one with matplotlib: install it with `pip install "py3dbp[plot]"`.
+For a page with only one box, use `result.bins[0].to_html()`. If you need an image for a document, `result.bins[0].plot()` draws one with matplotlib: install it with `pip install "py3dbp[plot]"`. It shows the door and the stops too.
 
 ## How do I...?
 
@@ -203,6 +206,43 @@ print(result.bins_used)
 - For fragile things that need a box each, put the group apart from itself: `apart=[("glass", "glass")]`.
 - If the items of a `together` group do not fit in one box, all of them are left out. A part of a table is of no use.
 
+### Load a truck with several stops
+
+Say where the door is, and at which stop each item goes out: 1 is the first place where the truck stops.
+
+```python
+from py3dbp import Door
+
+van = Bin("Van", 100, 120, 200, 800, door=Door.FRONT)
+desk = Item("Desk", 100, 70, 100, 40, stop=2, rotations=UPRIGHT_ROTATIONS)
+washer = Item("Washer", 60, 85, 60, 70, stop=1, rotations=UPRIGHT_ROTATIONS)
+chair = Item("Chair", 45, 50, 45, 6, stop=1, rotations=UPRIGHT_ROTATIONS)
+
+result = pack([chair, washer, desk, chair], [van], min_support=0.8)
+for number, placement in enumerate(result.bins[0].placements, 1):
+    x, y, z = placement.position
+    item = placement.item
+    print(f"{number}. {item.name} of stop {item.stop} at ({x}, {y}, {z})")
+```
+
+```text
+1. Desk of stop 2 at (0, 0, 0)
+2. Chair of stop 1 at (0, 70, 0)
+3. Chair of stop 1 at (45, 70, 0)
+4. Washer of stop 1 at (0, 0, 100)
+```
+
+The page shows the door, and each stop with its color. The list goes in the order to load, so the last stop is the first one. This is a larger truck, with three stops:
+
+![A truck with its door and the items of three stops, each stop in its color](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/truck.png)
+
+- `placements` is the order to load. Each item has a free way to its place, and what it rests on is already in.
+- The same order from the end to the start is the order to unload. At each stop, its items go out one by one, and you do not move any other.
+- `Door.FRONT` is the side at the `depth`, like the door of a truck. `Door.LEFT` is the side at `x = 0`, and `Door.RIGHT` is the side at the `width`. The door is the whole side.
+- All the items have a stop, or none of them has one. If you forget one, you get a `ValueError`. Without stops, a bin with a door still gives you a good order to load.
+- What is `fixed` in the bin stays there for the whole route, so it has no stop, and nothing new goes right behind it. An item can go through a `blocked` part, but it does not stay there.
+- Fewer items can fit, because each one needs its way. And `result.is_optimal` is `True` less often: with a door it is harder to prove.
+
 ### Choose the boxes of an item
 
 Frozen food needs the cold truck. Give the names of the boxes where the item can go:
@@ -239,6 +279,84 @@ print([packed.bin.name for packed in result.bins], result.cost)
 ```
 
 Each box in the list can be used once, so `[cheap] * 9` means that you have nine.
+
+### Know which boxes to buy
+
+You can buy many sizes of box, but you want to have only a few. Give `choose_bins()` your past orders, the boxes that you could buy, and how many sizes you want at most:
+
+```python
+from py3dbp import choose_bins
+
+past_orders = [[mug]] * 6 + [[book] * 2] * 5 + [[shoes]] * 4 + [[shoes, mug, book]] * 2
+supplier = [
+    Bin("Cube", 15, 15, 15, cost=2),
+    Bin("Flat", 30, 10, 20, cost=3),
+    Bin("Long", 35, 15, 25, cost=4),
+    Bin("Tall", 35, 30, 25, cost=6),
+]
+
+choice = choose_bins(past_orders, supplier, sizes=2)
+print("Total cost:", choice.cost)
+for box, times in choice.uses.items():
+    print(f"{box.name}: {times} used")
+```
+
+```text
+Total cost: 64
+Cube: 6 used
+Long: 13 used
+```
+
+**The `cost` has to be the real price of each box.** If the price of sending it depends on the size, add it too. With the same cost for all of them, the largest box always looks like the best one.
+
+Give each order as many times as you sent it. There are as many boxes of each chosen size as needed, and an order can use several.
+
+Is it worth having one more size? Compare:
+
+```python
+for sizes in (1, 2, 3):
+    option = choose_bins(past_orders, supplier, sizes)
+    print(sizes, [box.name for box in option.bins], option.cost)
+```
+
+```text
+1 ['Long'] 76
+2 ['Cube', 'Long'] 64
+3 ['Cube', 'Flat', 'Long'] 59
+```
+
+To know what the boxes that you have today cost, give only those, and let it use all of them:
+
+```python
+today = [supplier[0], supplier[3]]
+print(choose_bins(past_orders, today, sizes=len(today)).cost)
+```
+
+```text
+78
+```
+
+If your boxes are made to measure, create the sizes with a loop. Put your own price in `cost`:
+
+```python
+made_to_measure = [
+    Bin(f"{width}x{height}x25", width, height, 25, cost=1 + width * height / 200)
+    for width in (15, 25, 35)
+    for height in (10, 15, 20)
+]
+print([box.name for box in choose_bins(past_orders, made_to_measure, sizes=2).bins])
+```
+
+```text
+['15x20x25', '35x15x25']
+```
+
+- `choice.results` has the packing of each order, the same as `pack()` gives.
+- `choice.incomplete` has the positions of the orders that do not fit in the chosen boxes. Their cost is not in `choice.cost`, so look at it before you compare two costs.
+- `choice.is_optimal` is `True` if it is proved that no other choice is better: none completes more orders, or as many for less.
+- `min_support`, `apart`, `together` and `time_limit` work as in `pack()`.
+
+With 200 orders and 20 boxes to choose from, it takes about 10 seconds.
 
 ### Fill one box as much as possible
 
@@ -310,6 +428,19 @@ text = json.dumps(result.to_dict())
 
 Each of the `placements` has the `item`, its `position`, its `size` after turning it (width, height and depth), and its `rotation`.
 
+`choose_bins()` gives you a `BinChoice`:
+
+| | |
+| --- | --- |
+| `choice.bins` | The chosen sizes |
+| `choice.cost` | What the complete orders cost with them |
+| `choice.uses` | How many boxes of each size the complete orders need |
+| `choice.results` | One result for each order, in the same order, as in the table above |
+| `choice.incomplete` | The positions of the orders with some item without a place. The first order is 0 |
+| `choice.is_optimal` | `True` if it is proved that no other choice is better |
+
+Both have `check()` and `to_dict()`.
+
 The numbers are `Decimal`, because nothing is rounded: `0.1` is exactly one tenth. Use `float()` to mix them with floats.
 
 ## Can I trust the result?
@@ -328,7 +459,8 @@ See [the benchmarks](https://github.com/enzoruiz/3dbinpacking/blob/master/benchm
 ## What it does not do
 
 - It does not choose the height of the shelves: you give it.
-- It does not plan the loading: the order of the steps does not consider the door of a truck, or what goes out first.
+- It does not find the best route: you give the stops. Without a `door`, the order of the steps does not consider the way out.
+- With a door, an item moves in a straight line and does not turn on the way. It does not count the room for the person or the forklift: use `blocked` for that.
 - With `time_limit`, the result depends on how fast your computer is, and a very short one can give a worse result than no limit. The first answer always finishes, even if it needs more time.
 
 ## More

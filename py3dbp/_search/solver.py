@@ -18,17 +18,26 @@ IMPROVE_UNITS = 100_000
 NO_LIMIT = float("inf")
 
 
-def solve(problem: Problem, time_limit: float | None = None) -> tuple[Plan, Bounds]:
-    """Return a plan, and what is proved about any other plan."""
+def solve(
+    problem: Problem,
+    time_limit: float | None = None,
+    effort: float = 1,
+    deadline: float | None = None,
+) -> tuple[Plan, Bounds]:
+    """Return a plan, and what is proved about any other plan.
+
+    effort multiplies the work of each step. A deadline only stops before: unlike
+    time_limit, it never asks for more work. Give only one of them.
+    """
     if not problem.boxes:
         return (), Bounds(0, 0)
 
     # The quick answer comes first, so more time never gives a worse one.
     start = monotonic()
-    end = None if time_limit is None else start + time_limit
-    plan = build_plans(problem, Budget(BUILD_UNITS, end))
+    end = deadline if time_limit is None else start + time_limit
+    plan = build_plans(problem, Budget(BUILD_UNITS * effort, end))
     bounds = get_bounds(problem, _get_placed_volume(problem, plan))
-    rounds = [(Budget(PROOF_UNITS, end), Budget(IMPROVE_UNITS, end))]
+    rounds = [(Budget(PROOF_UNITS * effort, end), Budget(IMPROVE_UNITS * effort, end))]
     if time_limit is not None:
         middle = start + time_limit / 2
         rounds.append((Budget(NO_LIMIT, middle), Budget(NO_LIMIT, end)))
