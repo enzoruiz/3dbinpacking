@@ -1,5 +1,6 @@
 from .checker import find_bin_problems as find_bin_problems
 from .checker import find_problems as find_problems
+from .choosing import choose_bins as choose_bins
 from .models import ALL_ROTATIONS as ALL_ROTATIONS
 from .models import UPRIGHT_ROTATIONS as UPRIGHT_ROTATIONS
 from .models import Bin as Bin
@@ -12,5 +13,6 @@ from .models import Space as Space
 from .packing import PackingError as PackingError
 from .packing import pack as pack
 from .reasons import Reason as Reason
+from .result import BinChoice as BinChoice
 from .result import PackedBin as PackedBin
 from .result import PackingResult as PackingResult

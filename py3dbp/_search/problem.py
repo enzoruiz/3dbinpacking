@@ -186,7 +186,7 @@ def holds(container: Container, box: Box) -> bool:
     )
 
 
-def _get_unit(values: Iterable[Fraction]) -> Fraction:
+def get_unit(values: Iterable[Fraction]) -> Fraction:
     """Return the largest number that divides all the others exactly."""
     known = [value for value in values if value]
     if not known:
@@ -236,9 +236,9 @@ def make_problem(
             lengths += [shelf.height, shelf.thickness]
         for zone in bin.blocked:
             lengths += [*zone.position, *zone.size]
-    length = _get_unit(Fraction(side) for side in lengths)
-    heaviness = _get_unit(Fraction(item.weight) for item in everything)
-    price = _get_unit(Fraction(bin.cost) for bin in bins)
+    length = get_unit(Fraction(side) for side in lengths)
+    heaviness = get_unit(Fraction(item.weight) for item in everything)
+    price = get_unit(Fraction(bin.cost) for bin in bins)
 
     def to_units(size: tuple[Decimal, Decimal, Decimal]) -> Size:
         width, height, depth = (int(Fraction(side) / length) for side in size)
