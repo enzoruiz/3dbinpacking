@@ -7,6 +7,7 @@ from fractions import Fraction
 from math import ceil
 from operator import index
 from time import monotonic
+from typing import SupportsIndex
 
 from ._numbers import Number, from_fraction
 from ._search.budget import Budget, BudgetExhausted
@@ -53,22 +54,18 @@ def choose_bins(
         if isinstance(order, Item):
             raise TypeError(f"{owner}: each order is a list of items, got {order!r}")
         read.append(tuple(order))
-    candidates = tuple(dict.fromkeys(bins))
-    for things, kind in ((candidates, Bin), *((order, Item) for order in read)):
+    bins = tuple(bins)
+    for things, kind in ((bins, Bin), *((order, Item) for order in read)):
         for thing in things:
             if not isinstance(thing, kind):
                 raise TypeError(f"expected {kind.__name__} objects, got {thing!r}")
+    candidates = tuple(dict.fromkeys(bins))
     for bin in candidates:
         if bin.fixed:
             raise ValueError(f"{owner}: {bin.name} has fixed items, and it must be new")
-    if isinstance(sizes, bool):
-        raise TypeError(f"{owner}: sizes must be a whole number, got {sizes!r}")
-    try:
-        sizes = index(sizes)
-    except TypeError:
-        raise TypeError(
-            f"{owner}: sizes must be a whole number, got {sizes!r}"
-        ) from None
+    if isinstance(sizes, bool) or not isinstance(sizes, SupportsIndex):
+        raise ValueError(f"{owner}: sizes must be a whole number, got {sizes!r}")
+    sizes = index(sizes)
     if sizes < 1:
         raise ValueError(f"{owner}: sizes must be 1 or more, got {sizes}")
 
@@ -151,7 +148,7 @@ class _Search:
             cost / Fraction(bin.max_weight) if bin.max_weight else Fraction(0)
             for cost, bin in zip(self.costs, candidates, strict=True)
         ]
-        self.budget = Budget(UNITS)
+        self.budget = Budget(float("inf"))  # the first choice always finishes
         self.effort = EFFORT
 
         # Equal orders are packed once. The order of the items does not matter.
@@ -187,7 +184,9 @@ class _Search:
                 self._pack(order, 1 << n)
             self._pack(order, everything)
 
-        self.budget.deadline = end
+        self._accept(self._climb())
+
+        self.budget = Budget(UNITS, end)
         is_proved = False
         while True:
             try:
@@ -233,31 +232,44 @@ class _Search:
         if value < self.best:
             self.best, self.chosen = value, used
 
-    def _improve(self) -> None:
-        """Add the size that helps more, one by one, and then change one for another."""
-        for _ in range(10):
-            before = self.best
-            group = 0
-            value = self.empty_value
-            while True:
-                options = []
-                missing = [n for n in range(len(self.costs)) if not group >> n & 1]
-                if group.bit_count() < self.sizes:
-                    options += [group | 1 << n for n in missing]
-                options += [
-                    group & ~(1 << old) | 1 << n
-                    for old in _get_bits(group)
-                    for n in missing
-                ]
+    def _climb(self) -> int:
+        """Change the sizes while it helps, with the packings that are known."""
+        group = 0
+        value = self.empty_value
+        while True:
+            for find_options in (self._find_steps, self._find_jumps):
+                options = find_options(group)
                 self.budget.spend(len(options) * len(self.heaviest))
                 best = min(
                     ((self._get_value(option)[0], option) for option in options),
                     default=(value, group),
                 )
-                if best[0] >= value:
+                if best[0] < value:
+                    value, group = best
                     break
-                value, group = best
+            else:
+                return group
 
+    def _find_steps(self, group: int) -> list[int]:
+        """Return the groups with one more size, or with one changed for another."""
+        missing = [n for n in range(len(self.costs)) if not group >> n & 1]
+        steps = [
+            group & ~(1 << old) | 1 << n for old in _get_bits(group) for n in missing
+        ]
+        if group.bit_count() < self.sizes:
+            steps += [group | 1 << n for n in missing]
+        return steps
+
+    def _find_jumps(self, group: int) -> list[int]:
+        """Return the groups that can hold an order that needs several more sizes."""
+        jumps = {group | used for order in self.heaviest for used in order.packings}
+        return [jump for jump in jumps if jump.bit_count() <= self.sizes]
+
+    def _improve(self) -> None:
+        """Choose with what is known, and pack to know more, while it helps."""
+        for _ in range(10):
+            before = self.best
+            group = self._climb()
             for order in self.heaviest:
                 self._try(order, group)
             self._accept(group)
