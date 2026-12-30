@@ -2,7 +2,9 @@
 
 A short summary of what each version brings. Newest first.
 
-## Next version
+## 2.3.0 (2026-12-30)
+
+Know where the weight is, and put it in a good place. Code for 2.0, 2.1 and 2.2 works as it is, with the same results.
 
 - **New:** know where the weight of each bin is with `center_of_gravity`, and say where it has to be with `Bin(..., balance=Balance(width=(0.4, 0.6), depth=(0.4, 0.6)))` (#95).
 - **New:** give the two axles of a truck with `Bin(..., axles=[Axle(position, max_load, empty_load=0), ...])`, and none goes over its limit, also after each stop. `axle_loads` says what each one holds (#96).

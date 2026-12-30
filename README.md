@@ -1,7 +1,7 @@
 # py3dbp: 3D bin packing for Python
 
 [![CI](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml/badge.svg)](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/badge/pypi-v2.2.0-blue)](https://pypi.org/project/py3dbp/)
+[![PyPI](https://img.shields.io/badge/pypi-v2.3.0-blue)](https://pypi.org/project/py3dbp/)
 [![Python versions](https://img.shields.io/pypi/pyversions/py3dbp)](https://pypi.org/project/py3dbp/)
 
 You have some items and some boxes. py3dbp tells you which boxes to use and where to put each item, and shows it to you in 3D.
@@ -13,6 +13,7 @@ You have some items and some boxes. py3dbp tells you which boxes to use and wher
 - **Real rules.** Weight limits, fragile items, items that stay upright, nothing in the air, and items that go together or apart.
 - **Real bins.** Shelves, room to walk, and what is already inside.
 - **Real routes.** Say where the door of the truck is and where each item goes out, and get the order to load.
+- **The weight in its place.** Keep the center of gravity in the middle, respect the limit of each axle, and get boxes of a similar weight.
 - **Results you can trust.** Each one is checked before you get it, and you know if it is proved to be the best.
 - **Easy to see.** One web page shows where everything goes, also to people who do not use Python.
 
@@ -554,6 +555,7 @@ See [the benchmarks](https://github.com/enzoruiz/3dbinpacking/blob/master/benchm
 ## What it does not do
 
 - It does not choose the height of the shelves: you give it.
+- The limits of `balance` and `axles` are only limits: it does not look for the best balance. `is_optimal` is `True` less often with them.
 - It does not find the best route: you give the stops. Without a `door`, the order of the steps does not consider the way out.
 - With a door, an item moves in a straight line and does not turn on the way. It does not count the room for the person or the forklift: use `blocked` for that.
 - With `time_limit`, the result depends on how fast your computer is, and a very short one can give a worse result than no limit. The first answer always finishes, even if it needs more time.
