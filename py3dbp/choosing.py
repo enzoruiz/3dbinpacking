@@ -13,7 +13,14 @@ from ._numbers import Number, from_fraction
 from ._search.budget import Budget, BudgetExhausted
 from ._search.problem import get_unit, make_problem
 from .models import Bin, Goal, Item
-from .packing import PackingError, Rules, pack_unchecked, read_rules, read_time_limit
+from .packing import (
+    PackingError,
+    Rules,
+    check_stops,
+    pack_unchecked,
+    read_rules,
+    read_time_limit,
+)
 from .result import BinChoice, PackingResult
 
 # Without a time limit, the search stops after some work instead of some seconds.
@@ -70,6 +77,8 @@ def choose_bins(
         raise ValueError(f"{owner}: sizes must be 1 or more, got {sizes}")
 
     rules = read_rules(owner, candidates, min_support, apart, together)
+    for items in read:
+        check_stops(owner, items, candidates)
     limit = read_time_limit(owner, time_limit)
     end = None if limit is None else monotonic() + limit
 

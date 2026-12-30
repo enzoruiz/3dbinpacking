@@ -6,6 +6,8 @@ from fractions import Fraction
 from typing import NamedTuple
 
 from .._spaces import Space, cut
+from ..models import Door
+from .doors import Doorway, Passage, get_shadow
 from .problem import Box, Load, Placed, Problem, Size, accepts
 
 # The base of a placed box: its lowest corner (x, z), then the opposite one.
@@ -32,6 +34,18 @@ class Block(NamedTuple):
         """How many boxes there are in the block."""
         return self.columns * self.layers * self.rows
 
+    @property
+    def region(self) -> Space:
+        _, x, y, z, width, height, depth, columns, layers, rows = self
+        return (
+            x,
+            y,
+            z,
+            x + columns * width,
+            y + layers * height,
+            z + rows * depth,
+        )
+
 
 class Loading:
     """A container with some blocks inside, and all that is left in it.
@@ -44,6 +58,9 @@ class Loading:
 
     __slots__ = (
         "_boxes",
+        "_doorway",
+        "_open_blocks",
+        "_passages",
         "_physics",
         "_problem",
         "_refused",
@@ -87,6 +104,12 @@ class Loading:
             self._physics = physics.copy()
         self._boxes = problem.boxes
         self._sites: dict[Space, Site] = {}  # until the next block
+        self._passages: dict[Space, Passage] = {}  # the same
+        self._doorway: Doorway | None = None
+        # The ones with room behind them that is still in the spaces.
+        self._open_blocks: list[Block] = []
+        if kind.door is not None:
+            self._doorway = Doorway(kind.door, [box.stop for box in problem.boxes])
 
     def copy(self) -> "Loading":
         new = copy(self)
@@ -97,7 +120,15 @@ class Loading:
         new._sites = {}
         if self._physics is not None:
             new._physics = self._physics.copy()
+        if self._doorway is not None:
+            new._passages = {}
+            new._open_blocks = self._open_blocks.copy()
+            new._doorway = self._doorway.copy()
         return new
+
+    @property
+    def door(self) -> Door | None:
+        return None if self._doorway is None else self._doorway.door
 
     def _find_level(self, y: int) -> int:
         n = len(self._levels) - 1
@@ -122,7 +153,13 @@ class Loading:
         return accepts(self._problem.containers[self.container], box)
 
     def allows(self, block: Block) -> bool:
-        """Tell if the physical rules accept a block, which has to be in a space."""
+        """Tell if the rules accept a block, which has to be in a space.
+
+        They are the physical rules, and that there is an order to load everything.
+        """
+        if self._doorway is not None:
+            if not self._doorway.look_at(block.region).allows(block.box, block.region):
+                return False
         if self._physics is None:
             return True
         x, y, z = block.x, block.y, block.z
@@ -137,6 +174,35 @@ class Loading:
             x1, y1, z1, x2, _, z2 = space
             site = self._sites[space] = self._physics.look_at(x1, y1, z1, x2, z2)
         return site
+
+    def look_out(self, space: Space) -> Passage | None:
+        """Return what is needed to know if blocks in a space can go in and out.
+
+        It is None without a door.
+        """
+        if self._doorway is None:
+            return None
+        passage = self._passages.get(space)
+        if passage is None:
+            passage = self._passages[space] = self._doorway.look_at(space)
+        return passage
+
+    def close_behind(self, stop: int) -> int:
+        """Take out the room behind the blocks that go out after a stop.
+
+        Nothing of that stop, or of an earlier one, can go there: the way is closed.
+        Return how many blocks have closed something.
+        """
+        closed = [b for b in self._open_blocks if self._boxes[b.box].stop > stop]
+        if self._doorway is None or not closed:
+            return 0
+        self._open_blocks = [
+            b for b in self._open_blocks if self._boxes[b.box].stop <= stop
+        ]
+        for block in closed:
+            shadow = get_shadow(self._doorway.door, block.region, self.size)
+            self.spaces = cut(self.spaces, shadow, self.smallest)
+        return len(closed)
 
     def place(self, block: Block) -> None:
         """Add a block that is inside a space and that is allowed there."""
@@ -157,6 +223,10 @@ class Loading:
         if self._physics is not None:
             self._physics.place(block)
             self._sites.clear()
+        if self._doorway is not None:
+            self._doorway.place(box, block.region)
+            self._passages.clear()
+            self._open_blocks.append(block)
         self.blocks.append(block)
         self.spaces = cut(
             self.spaces,

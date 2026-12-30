@@ -1,6 +1,7 @@
 """What pack() gives back: where each item is, and how good the result is."""
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -50,12 +51,16 @@ class PackedBin:
 
         They overlap: a box fits somewhere if it fits inside one of them.
         """
+        return self._find_empty_spaces(self.bin.blocked)
+
+    def _find_empty_spaces(self, blocked: Iterable[Space]) -> tuple[Space, ...]:
+        """Return the same for other blocked zones. It is only for the library."""
         zero = Decimal(0)
         corners: list[tuple[Decimal, ...]] = [(zero, zero, zero, *self.bin.size)]
         for placement in self._everything:
             opposite = map(add, placement.position, placement.size)
             corners.append((*placement.position, *opposite))
-        for zone in self.bin.blocked:
+        for zone in blocked:
             corners.append((*zone.position, *map(add, zone.position, zone.size)))
         for shelf in self.bin.shelves:
             top = add(shelf.height, shelf.thickness)
@@ -269,4 +274,5 @@ def _describe_bin(bin: Bin) -> dict[str, Any]:
         "depth": float(bin.depth),
         "max_weight": None if limit is None else float(limit),
         "cost": float(bin.cost),
+        "door": None if bin.door is None else bin.door.value,
     }

@@ -11,7 +11,7 @@ from decimal import Decimal
 from fractions import Fraction
 from math import lcm
 
-from .models import Bin, Goal, Placement, Space
+from .models import Bin, Door, Goal, Placement, Space
 from .result import BinChoice, PackedBin, PackingResult
 
 # In whole numbers: the lowest corner, then the opposite one.
@@ -121,7 +121,8 @@ def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> lis
     size, regions, shelves, zones = _measure(bin, placements)
     floors = {0, *(region[4] for region in shelves)}
     contacts: Contacts = []
-    if support > 0 or any(p.item.max_weight_on_top is not None for p in placements):
+    has_limits = any(p.item.max_weight_on_top is not None for p in placements)
+    if support > 0 or has_limits or bin.door is not None:
         contacts = _find_contacts(regions, floors)
 
     first_new = len(bin.fixed)  # the fixed ones do not need support
@@ -139,6 +140,8 @@ def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> lis
         ),
         *_check_stackable(placements, regions, shelves),
         *_check_weight_on_top(placements, regions, contacts),
+        *_check_ways(bin, placements, regions, size),
+        *_check_turns(bin, placements, contacts),
     ]
 
 
@@ -351,6 +354,68 @@ def _check_weight_on_top(
                 f"{_describe(placements[n])} holds more weight than its limit "
                 f"of {placements[n].item.max_weight_on_top:f}"
             )
+
+
+def _check_ways(
+    bin: Bin,
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    size: Sequence[int],
+) -> Iterator[str]:
+    """Load the new items in order, and look for one that cannot get to its place."""
+    if bin.door is None:
+        return
+
+    # The room between each item and the door, as wide and as high as the item.
+    movers = []
+    ways: list[Region] = []
+    for n in range(len(bin.fixed), len(placements)):
+        x1, y1, z1, x2, y2, z2 = regions[n]
+        if bin.door is Door.FRONT:
+            way = x1, y1, z2, x2, y2, size[2]
+        elif bin.door is Door.RIGHT:
+            way = x2, y1, z1, size[0], y2, z2
+        else:
+            way = 0, y1, z1, x1, y2, z2
+        if way[0] < way[3] and way[2] < way[5]:  # it is not next to the door
+            movers.append(n)
+            ways.append(way)
+
+    for number, other in sorted(_find_pairs(ways, regions)):
+        n = movers[number]
+        if other < n:  # the fixed ones are the first, so they are always in
+            yield (
+                f"{_describe(placements[n])} cannot go in: "
+                f"{_describe(placements[other])} is in its way"
+            )
+
+
+def _check_turns(
+    bin: Bin, placements: Sequence[Placement], contacts: Contacts
+) -> Iterator[str]:
+    """Look for new items that go in before one under them, or of a later stop."""
+    if bin.door is None:
+        return
+
+    first: tuple[int, Placement] | None = None  # the lowest stop until now
+    for n in range(len(bin.fixed), len(placements)):
+        placement = placements[n]
+        for under, _ in contacts[n]:
+            if under > n:
+                yield (
+                    f"{_describe(placement)} goes in before "
+                    f"{_describe(placements[under])}, which is under it"
+                )
+        stop = placement.item.stop
+        if stop is None:
+            continue
+        if first is not None and first[0] < stop:
+            yield (
+                f"{_describe(first[1])} of stop {first[0]} goes in before "
+                f"{_describe(placement)} of stop {stop}"
+            )
+        if first is None or stop < first[0]:
+            first = stop, placement
 
 
 def _describe(placement: Placement) -> str:

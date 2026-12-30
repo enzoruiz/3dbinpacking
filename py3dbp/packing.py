@@ -6,7 +6,8 @@ from fractions import Fraction
 from typing import NamedTuple
 
 from ._numbers import Number, from_fraction, not_negative, positive
-from ._search.problem import Placed, Plan, Problem, make_problem
+from ._search.doors import find_order, turn
+from ._search.problem import Load, Placed, Plan, Problem, make_problem
 from ._search.solver import solve
 from .models import Bin, Goal, Item, Placement, read_texts
 from .result import PackedBin, PackingResult
@@ -43,6 +44,10 @@ def pack(
     there is none. It stops before if it finds the proof. Without it, the answer is
     fast and always the same.
 
+    In a bin with a door, the placements are in the order to load them, and the same
+    order from the end to the start is good to unload. The items have all a stop, or
+    none of them has one.
+
     Every result is checked before it is returned.
     """
     items, bins = tuple(items), tuple(bins)
@@ -54,6 +59,7 @@ def pack(
     goal = Goal(goal)
     rules = read_rules("pack()", bins, min_support, apart, together)
     time_limit = read_time_limit("pack()", time_limit)
+    check_stops("pack()", items, bins)
 
     result = pack_unchecked(items, bins, goal, rules, time_limit)
     if problems := result.check():
@@ -85,6 +91,19 @@ def read_rules(
     groups = read_texts(owner, "together", together)
     _check_groups(owner, bins, pairs, groups)
     return Rules(support, pairs, groups)
+
+
+def check_stops(owner: str, items: Iterable[Item], bins: Iterable[Bin]) -> None:
+    """Raise an error when a stop is missing, or a door that the stops need."""
+    have = {item.stop is not None: item.name for item in reversed(tuple(items))}
+    if len(have) == 2:
+        raise ValueError(f"{owner}: {have[True]} has a stop and {have[False]} does not")
+    if True in have:
+        for bin in bins:
+            if bin.door is None:
+                raise ValueError(
+                    f"{owner}: the items have a stop, so {bin.name} needs a door"
+                )
 
 
 def read_time_limit(owner: str, time_limit: float | None) -> float | None:
@@ -166,7 +185,7 @@ def _read_plan(
 
     for load in plan:
         placements = []
-        for placed in sorted(load.placed, key=lambda p: (p.y, p.z, p.x)):  # bottom up
+        for placed in _sort(problem, load):
             n = next(items_left[placed.box])
             placed_items.add(n)
             placements.append(_read_placement(problem, items[n], placed))
@@ -176,6 +195,19 @@ def _read_plan(
     packed.sort(key=lambda pair: pair[0])
     unplaced = (item for n, item in enumerate(items) if n not in placed_items)
     return tuple(packed_bin for _, packed_bin in packed), tuple(unplaced)
+
+
+def _sort(problem: Problem, load: Load) -> list[Placed]:
+    """Return the boxes from the bottom up, or in the order to load them with a door."""
+    placed = sorted(load.placed, key=lambda p: (p.y, p.z, p.x))
+    door = problem.containers[load.container].door
+    if door is None:
+        return placed
+    turned = [turn(door, box.region) for box in placed]
+    order = find_order(turned, [problem.boxes[box.box].stop for box in placed])
+    if order is None:
+        raise PackingError("there is no order to load the items")
+    return [placed[n] for n in order]
 
 
 def _read_placement(problem: Problem, item: Item, placed: Placed) -> Placement:

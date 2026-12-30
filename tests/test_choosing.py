@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 from collections import Counter
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
@@ -16,6 +17,7 @@ from py3dbp import (
     UPRIGHT_ROTATIONS,
     Bin,
     BinChoice,
+    Door,
     Item,
     PackingError,
     Placement,
@@ -356,6 +358,30 @@ def test_orders_and_candidates_have_the_right_objects(orders, bins, message):
         choose_bins(orders, bins, 1)
 
 
+def test_the_stops_change_the_choice():
+    """What goes out first cannot be under what stays, so it needs a wider bin."""
+    glass = {"stackable": False, "rotations": Rotation.WHD}
+    high = Bin("High", 10, 20, 10, cost=1, door=Door.FRONT)
+    wide = Bin("Wide", 20, 10, 10, cost=1.5, door=Door.FRONT)
+    first = Item("first", 10, 10, 10, stop=1, rotations=Rotation.WHD)
+    for stop, bins, cost in ((1, ["High"], 1), (2, ["Wide"], 1.5)):
+        order = [first, Item("glass", 10, 10, 10, stop=stop, **glass)]
+        choice = choose_bins([order], [high, wide], 1)
+        assert (names(choice), choice.cost) == (bins, cost)
+
+
+@pytest.mark.parametrize(
+    ("order", "message"),
+    [
+        ([MUG, Item("lamp", 1, 1, 1, stop=1)], "lamp has a stop and Mug does not"),
+        ([Item("lamp", 1, 1, 1, stop=1)], "the items have a stop, so Small needs a"),
+    ],
+)
+def test_the_stops_have_the_messages_of_pack(order, message):
+    with pytest.raises(ValueError, match=re.escape(f"choose_bins(): {message}")):
+        choose_bins([[MUG], order], BINS, 1)
+
+
 @pytest.mark.parametrize(
     ("options", "message"),
     [
@@ -400,6 +426,7 @@ def test_the_plain_values_have_everything():
                 "depth": 10,
                 "max_weight": 5,
                 "cost": 0.5,
+                "door": None,
                 "uses": 1,
             }
         ],

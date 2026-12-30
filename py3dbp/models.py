@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import Enum
+from operator import index
 from typing import Any, TypeVar
 
 from ._numbers import Number, multiply, not_negative, positive, to_decimal
@@ -44,6 +45,14 @@ class Goal(Enum):
     FILL_BIN = "fill_bin"
 
 
+class Door(Enum):
+    """Which side of a bin is open to load it. It is the whole side."""
+
+    FRONT = "front"  # at the depth of the bin, like the door of a truck
+    LEFT = "left"  # at x = 0
+    RIGHT = "right"  # at the width of the bin
+
+
 @dataclass(frozen=True, init=False)
 class Item:
     """One item to pack. It never changes, so the same one can be used many times.
@@ -52,6 +61,7 @@ class Item:
     max_weight_on_top limits the weight it holds, counting the whole stack.
     group is for the rules of pack() about items that go together or apart.
     only_in has the names of the only bins where it can go.
+    stop says where it goes out: 1 is the first place where the truck stops.
     """
 
     name: str
@@ -64,6 +74,7 @@ class Item:
     max_weight_on_top: Decimal | None
     group: str | None = field(default=None)
     only_in: tuple[str, ...] | None = field(default=None)
+    stop: int | None = field(default=None)
 
     def __init__(
         self,
@@ -78,6 +89,7 @@ class Item:
         max_weight_on_top: Number | None = None,
         group: str | None = None,
         only_in: Iterable[str] | str | None = None,
+        stop: int | None = None,
     ) -> None:
         allowed = (rotations,) if isinstance(rotations, Rotation) else tuple(rotations)
         if not allowed or not all(isinstance(r, Rotation) for r in allowed):
@@ -106,6 +118,7 @@ class Item:
             else not_negative(name, "max_weight_on_top", limit),
             "group": group,
             "only_in": only_in,
+            "stop": None if stop is None else _read_stop(name, stop),
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
@@ -210,6 +223,9 @@ class Bin:
 
     fixed is what is already in it: pack() puts the other items around. Nothing goes
     into the blocked spaces, and nothing can rest on them.
+
+    With a door, there is an order to load the new items: the way of each one to the
+    door is free, and the stops go from the last one to the first.
     """
 
     name: str
@@ -221,6 +237,7 @@ class Bin:
     fixed: tuple[Placement, ...] = field(default=())
     shelves: tuple[Shelf, ...] = field(default=())
     blocked: tuple[Space, ...] = field(default=())
+    door: Door | None = field(default=None)
 
     def __init__(
         self,
@@ -234,7 +251,11 @@ class Bin:
         fixed: Iterable[Placement] = (),
         shelves: Iterable[Shelf] = (),
         blocked: Iterable[Space] = (),
+        door: Door | None = None,
     ) -> None:
+        if door is not None and not isinstance(door, Door):
+            raise TypeError(f"{name}: door must be a Door, got {door!r}")
+
         values = {
             "name": name,
             "width": positive(name, "width", width),
@@ -247,10 +268,16 @@ class Bin:
             "fixed": _read_all(name, "fixed", fixed, Placement),
             "shelves": _read_all(name, "shelves", shelves, Shelf),
             "blocked": _read_all(name, "blocked", blocked, Space),
+            "door": door,
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
 
+        for placement in self.fixed:
+            if placement.item.stop is not None:
+                raise ValueError(
+                    f"{name}: {placement.item.name} is fixed, so it cannot have a stop"
+                )
         if self.fixed or self.shelves or self.blocked:
             from .checker import find_empty_bin_problems
 
@@ -282,6 +309,18 @@ def find_on_shelf(
     higher = [other.height for other in bin.shelves if other.height > shelf.height]
     ceiling = min(higher, default=bin.height)
     return [p for p in placements if shelf.height < p.position[1] < ceiling]
+
+
+def _read_stop(owner: str, stop: int) -> int:
+    try:
+        number = None if isinstance(stop, bool) else index(stop)
+    except TypeError:
+        number = None
+    if number is None:
+        raise TypeError(f"{owner}: stop must be a whole number, got {stop!r}")
+    if number < 1:
+        raise ValueError(f"{owner}: stop must be 1 or more, got {stop}")
+    return number
 
 
 def _read_three(owner: str, field: str, values: Iterable[Number]) -> Position:
@@ -320,4 +359,5 @@ def describe_item(item: Item) -> dict[str, Any]:
         "max_weight_on_top": None if limit is None else float(limit),
         "group": item.group,
         "only_in": None if item.only_in is None else list(item.only_in),
+        "stop": item.stop,
     }
