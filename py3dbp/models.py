@@ -218,6 +218,35 @@ class Shelf:
 
 
 @dataclass(frozen=True, init=False)
+class Balance:
+    """Where the center of gravity of a bin can be, from side to side.
+
+    Each limit is a pair of numbers from 0, one end of that side, to 1, the other end.
+    None is no limit.
+    """
+
+    width: tuple[Decimal, Decimal] | None
+    depth: tuple[Decimal, Decimal] | None
+
+    def __init__(
+        self,
+        *,
+        width: Iterable[Number] | None = None,
+        depth: Iterable[Number] | None = None,
+    ) -> None:
+        if width is None and depth is None:
+            raise ValueError("balance: it needs a limit for the width or the depth")
+        object.__setattr__(self, "width", _read_range("width", width))
+        object.__setattr__(self, "depth", _read_range("depth", depth))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "width": None if self.width is None else to_floats(self.width),
+            "depth": None if self.depth is None else to_floats(self.depth),
+        }
+
+
+@dataclass(frozen=True, init=False)
 class Bin:
     """One bin. To have several equal ones, repeat it: [Bin("box", 9, 9, 9)] * 5.
 
@@ -226,6 +255,9 @@ class Bin:
 
     With a door, there is an order to load the new items: the way of each one to the
     door is free, and the stops go from the last one to the first.
+
+    balance says where the center of gravity has to be when the bin is full. The fixed
+    items count.
     """
 
     name: str
@@ -238,6 +270,7 @@ class Bin:
     shelves: tuple[Shelf, ...] = field(default=())
     blocked: tuple[Space, ...] = field(default=())
     door: Door | None = field(default=None)
+    balance: Balance | None = field(default=None)
 
     def __init__(
         self,
@@ -252,9 +285,12 @@ class Bin:
         shelves: Iterable[Shelf] = (),
         blocked: Iterable[Space] = (),
         door: Door | None = None,
+        balance: Balance | None = None,
     ) -> None:
         if door is not None and not isinstance(door, Door):
             raise TypeError(f"{name}: door must be a Door, got {door!r}")
+        if balance is not None and not isinstance(balance, Balance):
+            raise TypeError(f"{name}: balance must be a Balance, got {balance!r}")
 
         values = {
             "name": name,
@@ -269,6 +305,7 @@ class Bin:
             "shelves": _read_all(name, "shelves", shelves, Shelf),
             "blocked": _read_all(name, "blocked", blocked, Space),
             "door": door,
+            "balance": balance,
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
@@ -321,6 +358,25 @@ def _read_stop(owner: str, stop: int) -> int:
     if number < 1:
         raise ValueError(f"{owner}: stop must be 1 or more, got {stop}")
     return number
+
+
+def _read_range(
+    field: str, values: Iterable[Number] | None
+) -> tuple[Decimal, Decimal] | None:
+    if values is None:
+        return None
+    numbers = tuple(not_negative("balance", field, value) for value in values)
+    if len(numbers) != 2:
+        raise ValueError(f"balance: {field} needs two numbers, got {len(numbers)}")
+    low, high = numbers
+    if high > 1:
+        raise ValueError(f"balance: {field} goes from 0 to 1, got {high:f}")
+    if low > high:
+        raise ValueError(
+            f"balance: {field} goes from the lowest to the highest number, "
+            f"got ({low:f}, {high:f})"
+        )
+    return low, high
 
 
 def _read_three(owner: str, field: str, values: Iterable[Number]) -> Position:

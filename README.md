@@ -243,6 +243,32 @@ The page shows the door, and each stop with its color. The list goes in the orde
 - What is `fixed` in the bin stays there for the whole route, so it has no stop, and nothing new goes right behind it. An item can go through a `blocked` part, but it does not stay there.
 - Fewer items can fit, because each one needs its way. And `result.is_optimal` is `True` less often: with a door it is harder to prove.
 
+### Keep the weight in the middle
+
+A truck with all its weight on one side is hard to drive. Say where its center of gravity can be, as a part of each side: `0.5` is the middle.
+
+```python
+from py3dbp import Balance
+
+safe = Bin(
+    "Truck", 240, 240, 600, balance=Balance(width=(0.45, 0.55), depth=(0.4, 0.6))
+)
+engine = Item("Engine", 80, 90, 100, 450, rotations=UPRIGHT_ROTATIONS)
+
+packed = pack([engine] * 3 + [shoes] * 40, [safe], min_support=0.8).bins[0]
+x, y, z = packed.center_of_gravity
+print(f"{x / 240:.0%} of the width, {z / 600:.0%} of the depth")
+```
+
+```text
+46% of the width, 40% of the depth
+```
+
+- `center_of_gravity` is there for every bin, also without limits. It is from the same corner as the positions, and it counts what is `fixed`. The library takes the weight of each item in its middle.
+- The limits are for the bin when it is full and leaves. `pack()` moves the load to follow them, so it can leave free room next to the walls. Fill that room, so that nothing slides.
+- If the limits do not let an item in, it goes to another bin or stays out, and its reason can be `Reason.BALANCE`.
+- Do not make the limits narrower than you need: with room to choose, more items fit. And `result.is_optimal` is `True` less often, because it is harder to prove.
+
 ### Choose the boxes of an item
 
 Frozen food needs the cold truck. Give the names of the boxes where the item can go:
@@ -419,7 +445,7 @@ text = json.dumps(result.to_dict())
 
 | | |
 | --- | --- |
-| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume` and `total_weight`. The last three count what was already in it |
+| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume`, `total_weight` and `center_of_gravity`. The last four count what was already in it |
 | `result.unplaced` | The items without a place |
 | `result.unplaced_reasons` | Why each of them has no place |
 | `result.is_complete` | `True` if every item has a place |

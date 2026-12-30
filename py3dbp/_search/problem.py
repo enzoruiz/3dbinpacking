@@ -6,7 +6,8 @@ Items can always be pushed against each other or against one of those, so a bin 
 nothing by being measured in that unit, rounded down. The physical rules are the
 exception: a position between two units can share the weight better. The search does not
 look at those, and it never says that they are impossible: the bounds and the exhaustive
-search prove things without the physical rules.
+search prove things without the physical rules. The same is true for the limits on where
+the weight is: balance.py moves a load to follow them.
 
 The axes are (width, height, depth) and the height is vertical.
 """
@@ -65,6 +66,21 @@ class Placed(NamedTuple):
         return x, y, z, x + width, y + height, z + depth
 
 
+class Limit(NamedTuple):
+    """A limit on where the weight of a container is, along one axis.
+
+    The moment is the sum of the weight of each box by its center, which is multiplied
+    by two to be a whole number. What is fixed is already counted in most. The limit is
+    only for a complete load: a part of it can break it.
+    """
+
+    axis: int
+    slope: int
+    constant: int
+    most: int  # slope * moment + constant * weight cannot be over this
+    every_stop: bool  # also with what is left after each stop
+
+
 class Level(NamedTuple):
     """A part of a container between two shelves, or between one and the floor."""
 
@@ -89,6 +105,8 @@ class Container:
     taken: tuple[Space, ...]  # all that is not empty, in parts that do not overlap
     spaces: tuple[Space, ...]  # the largest empty ones, as in py3dbp._spaces
     door: Door | None  # what the fixed ones close for the new ones is also taken
+    room: tuple[Fraction, Fraction]  # the real width and depth, only if it has limits
+    limits: tuple[Limit, ...]
 
     @property
     def count(self) -> int:
@@ -100,10 +118,20 @@ class Container:
 
 
 class Load(NamedTuple):
-    """One used bin."""
+    """One used bin.
+
+    When it has limits on where the weight is, moved has the same boxes in their final
+    places. They can be between two units, so there the numbers can be fractions. The
+    search goes on with placed.
+    """
 
     container: int
     placed: tuple[Placed, ...]
+    moved: tuple[Placed, ...] | None = None
+
+    @property
+    def final(self) -> tuple[Placed, ...]:
+        return self.placed if self.moved is None else self.moved
 
 
 Plan = tuple[Load, ...]
@@ -164,6 +192,11 @@ class Problem:
     def has_stops(self) -> bool:
         """Tell if some boxes go out before others."""
         return len({box.stop for box in self.boxes}) > 1
+
+    @property
+    def has_limits(self) -> bool:
+        """Tell if some container has limits on where its weight is."""
+        return any(container.limits for container in self.containers)
 
     def are_apart(self, one: Box, other: Box) -> bool:
         return one.group is not None and other.group in self.rivals[one.group]
@@ -231,6 +264,8 @@ class _Kind(NamedTuple):
     name: str | None
     refused: frozenset[int]
     door: Door | None
+    room: tuple[Fraction, Fraction]
+    limits: tuple[Limit, ...]
 
 
 def make_problem(
@@ -323,6 +358,7 @@ def make_problem(
             Placed(0, *to_units(zone.position), *to_units(zone.size)).region
             for zone in bin.blocked
         ]
+        limits = _find_limits(bin, inside, fixed_boxes, length)
         key = _Kind(
             to_units(bin.size),
             max_weight,
@@ -333,6 +369,10 @@ def make_problem(
             bin.name if bin.name in needed else None,
             frozenset(refused),
             bin.door,
+            (Fraction(bin.width) / length, Fraction(bin.depth) / length)
+            if limits
+            else (Fraction(0), Fraction(0)),
+            limits,
         )
         same_bins.setdefault(key, []).append(n)
 
@@ -427,7 +467,42 @@ def _make_container(
         taken=tuple(taken),
         spaces=tuple(spaces),
         door=kind.door,
+        room=kind.room,
+        limits=kind.limits,
     )
+
+
+def _find_limits(
+    bin: Bin, fixed: Sequence[Placed], fixed_boxes: Sequence[Box], unit: Fraction
+) -> tuple[Limit, ...]:
+    """Return the limits on where the weight of a bin is, in whole numbers."""
+    weights = [fixed_boxes[p.box].weight for p in fixed]
+    limits = []
+
+    def add(axis: int, slope: Fraction, constant: Fraction, most: Fraction) -> None:
+        centers = [2 * p[1 + axis] + p[4 + axis] for p in fixed]
+        moment = sum(w * c for w, c in zip(weights, centers, strict=True))
+        most -= slope * moment + constant * sum(weights)
+        common = lcm(slope.denominator, constant.denominator, most.denominator)
+        limits.append(
+            Limit(
+                axis,
+                int(slope * common),
+                int(constant * common),
+                int(most * common),
+                every_stop=False,
+            )
+        )
+
+    if bin.balance is not None:
+        zero, one = Fraction(0), Fraction(1)
+        sides = ((0, bin.balance.width, bin.width), (2, bin.balance.depth, bin.depth))
+        for axis, limit, side in sides:
+            if limit is not None:
+                low, high = (2 * Fraction(n) * Fraction(side) / unit for n in limit)
+                add(axis, -one, low, zero)
+                add(axis, one, -high, zero)
+    return tuple(limits)
 
 
 def count_placed(plan: Plan) -> Counter[int]:

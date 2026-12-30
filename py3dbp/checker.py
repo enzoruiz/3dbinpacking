@@ -142,7 +142,38 @@ def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> lis
         *_check_weight_on_top(placements, regions, contacts),
         *_check_ways(bin, placements, regions, size),
         *_check_turns(bin, placements, contacts),
+        *(find_balance_problems(bin, new) if new else []),
     ]
+
+
+def find_balance_problems(bin: Bin, new: Sequence[Placement]) -> list[str]:
+    """Return the readable problems of where the weight of a full bin is."""
+    placements = (*bin.fixed, *new)
+    return [*_check_center(bin, placements)]
+
+
+def _check_center(bin: Bin, placements: Sequence[Placement]) -> Iterator[str]:
+    """Look for a center of gravity that is out of its limits."""
+    total = sum(Fraction(p.item.weight) for p in placements)
+    if bin.balance is None or not total:
+        return
+    for name, axis, limits in (
+        ("width", 0, bin.balance.width),
+        ("depth", 2, bin.balance.depth),
+    ):
+        if limits is None:
+            continue
+        # The mean of the centers, as a part of the side of the bin.
+        center = sum(
+            Fraction(p.item.weight) * (Fraction(p.position[axis]) * 2 + Fraction(side))
+            for p in placements
+            for side in (p.size[axis],)
+        ) / (2 * total * Fraction(bin.size[axis]))
+        if not Fraction(limits[0]) <= center <= Fraction(limits[1]):
+            yield (
+                f"its center of gravity is at {float(center):.4g} of the {name}, "
+                f"out of the limits of {limits[0]:f} and {limits[1]:f}"
+            )
 
 
 def _check_apart(packed: PackedBin, apart: Iterable[tuple[str, str]]) -> Iterator[str]:
