@@ -88,10 +88,10 @@ def _make_page(
 
 def _describe_bin(packed: "PackedBin", kinds: dict[Kind, int]) -> dict[str, Any]:
     bin = packed.bin
-    # From the bottom up, so that each item comes after the ones below it.
-    placements = sorted(
-        packed.placements, key=lambda p: (p.position[1], p.position[2], p.position[0])
-    )
+    placements = list(packed.placements)
+    if bin.door is None:
+        # From the bottom up, so that each item comes after the ones below it.
+        placements.sort(key=lambda p: (p.position[1], p.position[2], p.position[0]))
     return {
         "name": bin.name,
         "size": _write_all(bin.size),

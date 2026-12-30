@@ -205,6 +205,7 @@ def test_to_dict_gives_plain_values():
                 "depth": 1.0,
                 "max_weight": 10.0,
                 "cost": 7.0,
+                "door": None,
                 "used_volume": 1.0,
                 "volume_usage": 0.125,
                 "total_weight": 3.0,
@@ -224,6 +225,7 @@ def test_to_dict_gives_plain_values():
                             "max_weight_on_top": None,
                             "group": None,
                             "only_in": None,
+                            "stop": None,
                         },
                         "position": [0.1, 0.0, 0.0],
                         "rotation": "HWD",
@@ -244,6 +246,7 @@ def test_to_dict_gives_plain_values():
                 "max_weight_on_top": 1.5,
                 "group": None,
                 "only_in": None,
+                "stop": None,
                 "reason": "DOES_NOT_FIT",
             }
         ],
