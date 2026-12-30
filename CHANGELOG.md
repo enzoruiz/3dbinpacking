@@ -7,6 +7,7 @@ A short summary of what each version brings. Newest first.
 - **New:** know where the weight of each bin is with `center_of_gravity`, and say where it has to be with `Bin(..., balance=Balance(width=(0.4, 0.6), depth=(0.4, 0.6)))` (#95).
 - **New:** give the two axles of a truck with `Bin(..., axles=[Axle(position, max_load, empty_load=0), ...])`, and none goes over its limit, also after each stop. `axle_loads` says what each one holds (#96).
 - **New:** when an order needs several boxes, `pack(..., even_weight=True)` makes their weights alike, with the same boxes and the same cost (#97).
+- **New:** know how much of the bin the load takes with `used_size` (#98).
 - **New:** `Reason.BALANCE`, for an item that has room but would put the weight in a bad place (#95, #96).
 
 ## 2.2.0 (2026-12-30)

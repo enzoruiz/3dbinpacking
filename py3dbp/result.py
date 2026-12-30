@@ -11,7 +11,16 @@ from typing import TYPE_CHECKING, Any
 from ._numbers import add, from_fraction
 from ._spaces import Space as Region
 from ._spaces import cut
-from .models import Bin, Goal, Item, Placement, Size, Space, describe_item
+from .models import (
+    Bin,
+    Goal,
+    Item,
+    Placement,
+    Size,
+    Space,
+    describe_item,
+    to_floats,
+)
 from .reasons import Reason, find_reasons
 
 if TYPE_CHECKING:
@@ -41,6 +50,18 @@ class PackedBin:
     def volume_usage(self) -> float:
         """The used part of the bin, from 0.0 (empty) to 1.0 (full)."""
         return float(Fraction(self.used_volume) / Fraction(self.bin.volume))
+
+    @property
+    def used_size(self) -> Size:
+        """The width, height and depth of the smallest box with all the items inside."""
+
+        def measure(axis: int) -> Decimal:
+            starts = [p.position[axis] for p in self._everything]
+            ends = [add(p.position[axis], p.size[axis]) for p in self._everything]
+            zero = Decimal(0)
+            return add(max(ends, default=zero), min(starts, default=zero).copy_negate())
+
+        return measure(0), measure(1), measure(2)
 
     @property
     def total_weight(self) -> Decimal:
@@ -149,6 +170,7 @@ class PackedBin:
             **_describe_bin(self.bin),
             "used_volume": float(self.used_volume),
             "volume_usage": self.volume_usage,
+            "used_size": to_floats(self.used_size),
             "total_weight": float(self.total_weight),
             "center_of_gravity": None if center is None else list(center),
             "axle_loads": list(self.axle_loads),

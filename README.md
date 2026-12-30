@@ -474,6 +474,21 @@ The last one says only that no room was found. With `result.is_optimal`, you kno
 result = pack([shoes] * 5 + [book] * 8, [small] * 5, time_limit=2)
 ```
 
+### Know how much of the box you need
+
+`used_size` is the width, the height and the depth of the smallest box with all the items inside. Use it to cut a box to its real height, or to pay only for the part of the truck that you use:
+
+```python
+width, height, depth = result.bins[0].used_size
+print(f"You can cut the box at {height} of {small.height}")
+```
+
+```text
+You can cut the box at 29 of 30
+```
+
+`used_size` only measures the result: `pack()` looks for the volume and the cost.
+
 ### See the empty spaces
 
 ```python
@@ -495,7 +510,7 @@ text = json.dumps(result.to_dict())
 
 | | |
 | --- | --- |
-| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume`, `total_weight`, `center_of_gravity` and `axle_loads`. The last five count what was already in it |
+| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume`, `used_size`, `total_weight`, `center_of_gravity` and `axle_loads`. The last six count what was already in it |
 | `result.unplaced` | The items without a place |
 | `result.unplaced_reasons` | Why each of them has no place |
 | `result.is_complete` | `True` if every item has a place |
