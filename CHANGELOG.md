@@ -2,6 +2,11 @@
 
 A short summary of what each version brings. Newest first.
 
+## Unreleased
+
+- **New:** load a truck with several stops. Say where the door is with `Bin(..., door=Door.FRONT)`, and where each item goes out with `Item(..., stop=1)`. Nothing closes the way of what goes out first, and `placements` is the order to load (#87).
+- **New:** `check()` also looks at that order. `to_dict()` has the `door` of each bin and the `stop` of each item (#87).
+
 ## 2.1.0 (2026-12-29)
 
 Describe the real bin and the real rules: what is already inside, shelves, and what goes together. Code for 2.0 works as it is, with the same results.

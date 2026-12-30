@@ -11,6 +11,7 @@ You have some items and some boxes. py3dbp tells you which boxes to use and wher
 - **Fewer or cheaper boxes.** It looks for the packing that costs you less.
 - **Real rules.** Weight limits, fragile items, items that stay upright, nothing in the air, and items that go together or apart.
 - **Real bins.** Shelves, room to walk, and what is already inside.
+- **Real routes.** Say where the door of the truck is and where each item goes out, and get the order to load.
 - **Results you can trust.** Each one is checked before you get it, and you know if it is proved to be the best.
 - **Easy to see.** One web page shows where everything goes, also to people who do not use Python.
 
@@ -97,7 +98,7 @@ It is a single file that works without internet and without Python. **Send it to
 | --- | --- |
 | Turn the box | Drag with the mouse or one finger |
 | Zoom | Use the wheel or two fingers |
-| Follow the packing | Move **Step by step**: the items appear one by one, from the bottom up |
+| Follow the packing | Move **Step by step**: the items appear one by one, from the bottom up. With a door, in the order to load them |
 | Find an item | Click it, in the box or in the list. You can also search it by name |
 | See behind | Hide some kinds of items, or choose **See through** |
 
@@ -202,6 +203,39 @@ print(result.bins_used)
 
 - For fragile things that need a box each, put the group apart from itself: `apart=[("glass", "glass")]`.
 - If the items of a `together` group do not fit in one box, all of them are left out. A part of a table is of no use.
+
+### Load a truck with several stops
+
+Say where the door is, and at which stop each item goes out: 1 is the first place where the truck stops.
+
+```python
+from py3dbp import Door
+
+van = Bin("Van", 100, 120, 200, 800, door=Door.FRONT)
+desk = Item("Desk", 100, 70, 100, 40, stop=2, rotations=UPRIGHT_ROTATIONS)
+washer = Item("Washer", 60, 85, 60, 70, stop=1, rotations=UPRIGHT_ROTATIONS)
+chair = Item("Chair", 45, 50, 45, 6, stop=1, rotations=UPRIGHT_ROTATIONS)
+
+result = pack([chair, washer, desk, chair], [van], min_support=0.8)
+for number, placement in enumerate(result.bins[0].placements, 1):
+    x, y, z = placement.position
+    item = placement.item
+    print(f"{number}. {item.name} of stop {item.stop} at ({x}, {y}, {z})")
+```
+
+```text
+1. Desk of stop 2 at (0, 0, 0)
+2. Chair of stop 1 at (0, 70, 0)
+3. Chair of stop 1 at (45, 70, 0)
+4. Washer of stop 1 at (0, 0, 100)
+```
+
+- `placements` is the order to load. Each item has a free way to its place, and what it rests on is already in.
+- The same order from the end to the start is the order to unload. At each stop, its items go out one by one, and you do not move any other.
+- `Door.FRONT` is the side at the `depth`, like the door of a truck. `Door.LEFT` is the side at `x = 0`, and `Door.RIGHT` is the side at the `width`. The door is the whole side.
+- All the items have a stop, or none of them has one. If you forget one, you get a `ValueError`. Without stops, a bin with a door still gives you a good order to load.
+- What is `fixed` in the bin stays there for the whole route, so it has no stop, and nothing new goes right behind it. An item can go through a `blocked` part, but it does not stay there.
+- Fewer items can fit, because each one needs its way. And `result.is_optimal` is `True` less often: with a door it is harder to prove.
 
 ### Choose the boxes of an item
 
@@ -328,7 +362,8 @@ See [the benchmarks](https://github.com/enzoruiz/3dbinpacking/blob/master/benchm
 ## What it does not do
 
 - It does not choose the height of the shelves: you give it.
-- It does not plan the loading: the order of the steps does not consider the door of a truck, or what goes out first.
+- It does not find the best route: you give the stops. Without a `door`, the order of the steps does not consider the way out.
+- With a door, an item moves in a straight line and does not turn on the way. It does not count the room for the person or the forklift: use `blocked` for that.
 - With `time_limit`, the result depends on how fast your computer is, and a very short one can give a worse result than no limit. The first answer always finishes, even if it needs more time.
 
 ## More

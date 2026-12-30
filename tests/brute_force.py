@@ -6,15 +6,17 @@ boxes are drawn in unit cells, so there are no formulas to get wrong.
 
 from collections import Counter
 from collections.abc import Iterator, Sequence
+from copy import copy
 from decimal import Decimal
 from fractions import Fraction
 from functools import cache, lru_cache
-from itertools import product
+from itertools import permutations, product
 from random import Random
 
 from py3dbp.models import (
     UPRIGHT_ROTATIONS,
     Bin,
+    Door,
     Goal,
     Item,
     Placement,
@@ -64,6 +66,29 @@ def make_random_case(
     goal = rng.choice((Goal.FEWEST_BINS, Goal.FEWEST_BINS, Goal.FILL_BIN))
     support = rng.choice((0, Fraction(1, 2), Fraction(3, 4), 1)) if with_rules else 0
     return items, bins, goal, Fraction(support)
+
+
+def add_doors(
+    rng: Random, items: Sequence[Item], bins: Sequence[Bin]
+) -> tuple[list[Item], list[Bin]]:
+    """Return the same with doors, and most of the times with stops."""
+    has_stops = rng.random() < 0.75
+    last = rng.choice((2, 2, 3))
+    new_items = [
+        replace_values(item, stop=rng.randint(1, last) if has_stops else None)
+        for item in items
+    ]
+    doors = {bin: rng.choice(tuple(Door)) for bin in bins}
+    if not has_stops and rng.random() < 0.2:
+        doors[bins[0]] = None
+    return new_items, [replace_values(bin, door=doors[bin]) for bin in bins]
+
+
+def replace_values(thing: Item | Bin, **values: object) -> Item | Bin:
+    new = copy(thing)
+    for name, value in values.items():
+        object.__setattr__(new, name, value)
+    return new
 
 
 def fill_a_bit(rng: Random, bin: Bin, with_rules: bool, with_shelves: bool) -> Bin:
@@ -154,8 +179,11 @@ def solve(
                 follows_rules(
                     everything, places + taken, min_support, len(chosen), levels, limits
                 )
+                and (bin.door is None or can_load(chosen, places, bin, taken))
                 for places in try_all(chosen, size, taken + zones)
             )
+        if bin.door is not None:
+            return can_fill_by_the_door(chosen, bin, taken, zones)
         return can_fill(chosen, size, taken + zones)
 
     lowest: dict[int, int] = {}
@@ -266,6 +294,87 @@ def can_fill(items: Sequence[Item], size: Cell, fixed: Sequence[Cells] = ()) -> 
         )
 
     return place_from(0, taken_at_first)
+
+
+def get_way(cells: Cells, bin: Bin) -> Cells:
+    """Return the cells that an item crosses from its place to the door."""
+    way = set()
+    for x, y, z in cells:
+        if bin.door is Door.LEFT:
+            way |= {(n, y, z) for n in range(x)}
+        elif bin.door is Door.RIGHT:
+            way |= {(n, y, z) for n in range(x, int(bin.width))}
+        else:
+            way |= {(x, y, n) for n in range(z, int(bin.depth))}
+    return frozenset(way) - cells
+
+
+def get_cells_under(cells: Cells) -> Cells:
+    return frozenset((x, y - 1, z) for x, y, z in cells) - cells
+
+
+def can_load(
+    items: Sequence[Item], places: Sequence[Cells], bin: Bin, fixed: Sequence[Cells]
+) -> bool:
+    """Tell if there is an order to load the items, trying all of them."""
+    ways = [get_way(cells, bin) for cells in places]
+    under = [get_cells_under(cells) for cells in places]
+
+    def is_good(order: Sequence[int]) -> bool:
+        stops = [items[n].stop or 0 for n in order]
+        if stops != sorted(stops, reverse=True):
+            return False
+        inside = set().union(*fixed)
+        for step, n in enumerate(order):
+            if ways[n] & inside:
+                return False
+            if any(under[n] & places[later] for later in order[step + 1 :]):
+                return False
+            inside |= places[n]
+        return True
+
+    return any(is_good(order) for order in permutations(range(len(items))))
+
+
+def can_fill_by_the_door(
+    items: Sequence[Item], bin: Bin, fixed: Sequence[Cells], zones: Sequence[Cells]
+) -> bool:
+    """Tell if the items can go in one by one, trying every order and every place.
+
+    Each cell is one bit of a number, as in can_fill().
+    """
+    size = int(bin.width), int(bin.height), int(bin.depth)
+    bits = {cell: 1 << n for n, cell in enumerate(product(*map(range, size)))}
+
+    def to_number(cells: Cells) -> int:
+        return sum(bits[cell] for cell in cells if cell in bits)
+
+    inside_at_first = to_number(frozenset().union(*fixed))
+    closed = to_number(frozenset().union(*zones))
+    options = {
+        item: [
+            tuple(map(to_number, (cells, get_way(cells, bin), get_cells_under(cells))))
+            for cells in get_places(item, size)
+        ]
+        for item in items
+    }
+
+    @cache
+    def load(left: tuple[int, ...], inside: int, under: int) -> bool:
+        """under has the cells just under what is already loaded."""
+        if not left:
+            return True
+        last = max(items[n].stop or 0 for n in left)
+        for n in left:
+            if (items[n].stop or 0) == last:
+                rest = tuple(m for m in left if m != n)
+                for cells, way, below in options[items[n]]:
+                    if not cells & (inside | closed | under) and not way & inside:
+                        if load(rest, inside | cells, under | below):
+                            return True
+        return False
+
+    return load(tuple(range(len(items))), inside_at_first, 0)
 
 
 def try_all(
