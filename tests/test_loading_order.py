@@ -4,8 +4,9 @@ import json
 import random
 from collections import Counter
 from fractions import Fraction
-from itertools import permutations
+from itertools import combinations, permutations
 from math import inf
+from time import process_time
 
 import pytest
 from brute_force import (
@@ -695,3 +696,35 @@ def test_a_long_search_keeps_the_order_to_load():
     assert result.unplaced and result.check() == []
     assert result.placed_volume >= first.placed_volume
     unload(result.bins[0])
+
+
+def test_only_the_four_items_together_have_no_order():
+    parts = [
+        block("C", (2, 5, 1), (0, 0, 6)),
+        block("T", (1, 10, 1), (1, 0, 5)),
+        block("F", (1, 1, 10), (0, 5, 0)),
+        block("B", (2, 1, 1), (0, 6, 0)),
+    ]
+    truck = Bin("truck", 2, 10, 10, door=Door.FRONT)
+
+    def can_go_in(some):
+        return any(
+            not find_bin_problems(PackedBin(truck, order))
+            for order in permutations(some)
+        )
+
+    assert not can_go_in(parts)
+    assert all(can_go_in(three) for three in combinations(parts, 3))
+
+
+def test_many_stops_do_not_make_it_slow():
+    """It looked again at the room behind what was in, where nothing can go."""
+    rng = random.Random(1)
+    sizes = [[rng.randint(10, 60) for _ in range(3)] for _ in range(500)]
+    items = [
+        Item(f"box-{n}", *size, stop=rng.randint(1, 10)) for n, size in enumerate(sizes)
+    ]
+    start = process_time()
+    result = pack(items, [Bin("truck", 240, 240, 1360, door=Door.FRONT)] * 4)
+    assert process_time() - start < 5  # it needs 0.3 seconds, and it needed 15
+    assert result.is_complete and result.bins_used == 1

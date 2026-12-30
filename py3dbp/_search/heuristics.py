@@ -402,6 +402,7 @@ class _Builder:
         """Place the groups that go together when their last stop has its turn."""
         grouped = {n for boxes in groups for n in boxes}
         for stop in self._find_stops(left):
+            self._close_behind(loading, stop)
             for boxes in groups:
                 if max(self._stops[n] for n in boxes) == stop:
                     self._fill_group(loading, left, rule, boxes)
@@ -413,6 +414,11 @@ class _Builder:
             self._fill(loading, others, rule)
             for n, count in enumerate(before):
                 left[n] -= count - others[n]
+
+    def _close_behind(self, loading: Loading, stop: int) -> None:
+        """Leave only the spaces where the boxes of a stop can have a free way."""
+        spaces = len(loading.spaces)
+        self.spend(1 + 0.05 * loading.close_behind(stop) * spaces)
 
     def _find_stops(self, left: Sequence[int]) -> list[int]:
         """Return the stops of the boxes that are left, the last one first."""
@@ -454,6 +460,7 @@ class _Builder:
             self._fill_part(loading, left, rule)
             return
         for stop in stops:
+            self._close_behind(loading, stop)
             part = [
                 n if stop == s else 0 for n, s in zip(left, self._stops, strict=True)
             ]
