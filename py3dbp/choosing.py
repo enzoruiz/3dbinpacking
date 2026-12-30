@@ -27,6 +27,7 @@ from .result import BinChoice, PackingResult
 EFFORT = 0.1  # for each order and group of sizes: 1 is what pack() does
 UNITS = 3_000_000
 UNITS_TO_PACK = 3_000  # how much packing one order counts
+MOST_ROUNDS = 10  # it usually ends before, when nothing is better
 
 # How many orders are not complete, what the others cost, and how many sizes.
 _Value = tuple[int, int, int]
@@ -116,7 +117,7 @@ class _Order:
         self.bounds: dict[int, int] = {}  # no packing with that group costs less
         self.impossible: list[int] = []  # no packing with that group has all the items
         self.efforts: dict[int, float] = {}  # what was already tried
-        self.costs: dict[int, int | None] = {}  # what get_lowest() found
+        self.lowest_costs: dict[int, int | None] = {}  # what _get_lowest_cost() found
         self.known: dict[int, tuple[int, int] | None] = {}  # what get_best() found
 
     def get_best(self, group: int) -> tuple[int, int] | None:
@@ -276,7 +277,7 @@ class _Search:
 
     def _improve(self) -> None:
         """Choose with what is known, and pack to know more, while it helps."""
-        for _ in range(10):
+        for _ in range(MOST_ROUNDS):
             before = self.best
             group = self._climb()
             for order in self.heaviest:
@@ -327,9 +328,9 @@ class _Search:
     def _get_lowest_cost(self, order: _Order, group: int) -> int | None:
         """Return a cost that no packing can be under, or None if there is none."""
         group &= order.useful
-        if group not in order.costs:
-            order.costs[group] = self._find_lowest_cost(order, group)
-        return order.costs[group]
+        if group not in order.lowest_costs:
+            order.lowest_costs[group] = self._find_lowest_cost(order, group)
+        return order.lowest_costs[group]
 
     def _find_lowest_cost(self, order: _Order, group: int) -> int | None:
         if not order.items:
@@ -391,15 +392,15 @@ class _Search:
             deadline=self.budget.deadline,
         )
         order.efforts[group] = self.effort
-        order.costs.clear()
+        order.lowest_costs.clear()
         order.known.clear()
 
         bound = ceil(Fraction(result.cost_bound) / self.unit)
         order.bounds[group] = max(bound, order.bounds.get(group, 0))
         if result.is_complete:
             cost = int(Fraction(result.cost) / self.unit)
-            names = {packed.bin for packed in result.bins}
-            used = sum(1 << n for n, b in enumerate(self.candidates) if b in names)
+            bins = {packed.bin for packed in result.bins}
+            used = sum(1 << n for n, b in enumerate(self.candidates) if b in bins)
             if used not in order.packings or cost < order.packings[used][0]:
                 order.packings[used] = cost, result
         elif Fraction(result.volume_bound) < sum(

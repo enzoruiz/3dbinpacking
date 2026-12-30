@@ -2,7 +2,9 @@
 
 A short summary of what each version brings. Newest first.
 
-## Unreleased
+## 2.2.0 (2026-12-30)
+
+Know which boxes to buy, and in which order to load the truck. Code for 2.0 and 2.1 works as it is, with the same results.
 
 - **New:** know which boxes to buy with `choose_bins(orders, bins, sizes)`. Give it your past orders and the boxes that you could buy, and it finds the few sizes that cost you less (#86).
 - **New:** load a truck with several stops. Say where the door is with `Bin(..., door=Door.FRONT)`, and where each item goes out with `Item(..., stop=1)`. Nothing closes the way of what goes out first, and `placements` is the order to load (#87).
