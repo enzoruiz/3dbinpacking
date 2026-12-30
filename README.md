@@ -243,6 +243,24 @@ The page shows the door, and each stop with its color. The list goes in the orde
 - What is `fixed` in the bin stays there for the whole route, so it has no stop, and nothing new goes right behind it. An item can go through a `blocked` part, but it does not stay there.
 - Fewer items can fit, because each one needs its way. And `result.is_optimal` is `True` less often: with a door it is harder to prove.
 
+### Give each box a similar weight
+
+When an order needs several boxes, the first ones are full and the last one takes what is left, so one can weigh much more than another. With `even_weight`, the weights are as alike as `pack()` can make them:
+
+```python
+order = [bottle] * 14 + [book] * 20
+for even in (False, True):
+    result = pack(order, [small] * 5, min_support=0.8, even_weight=even)
+    print([float(packed.total_weight) for packed in result.bins])
+```
+
+```text
+[14.7, 11.2, 7.7]
+[11.2, 11.2, 11.2]
+```
+
+The boxes, their cost and the items inside all of them are the same as without it. It does not prove that no other way is more even: `result.is_optimal` is only about the volume and the cost.
+
 ### Keep the weight in the middle
 
 A truck with all its weight on one side is hard to drive. Say where its center of gravity can be, as a part of each side: `0.5` is the middle.

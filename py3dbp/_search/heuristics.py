@@ -78,7 +78,7 @@ WAY_COST = 0.15
 
 SCALE = 1024  # whole numbers instead of fractions of one: they never overflow
 
-# The first ones are also used with a door: see _get_rules().
+# The first ones are also used with a door: see get_rules().
 RULES = (
     Rule(),
     Rule(first=First.VOLUME, order=Order.LOW_DEEP, fit=Fit.GAPS),
@@ -97,7 +97,7 @@ RULES = (
     Rule(first=First.LONGEST_SIDE, order=Order.LOW_DEEP, fit=Fit.GAPS),
 )
 
-# With a door. See _get_rules() for when they go first.
+# With a door. See get_rules() for when they go first.
 DOOR_RULES = (
     Rule(Order.DOOR, by_stop=True),
     Rule(first=First.VOLUME, order=Order.DOOR, fit=Fit.GAPS, by_stop=True),
@@ -123,9 +123,9 @@ def build_plans(problem: Problem, budget: Budget) -> Plan:
     best_score = problem.score(best)
 
     unlimited = Budget(inf)
-    builder = _Builder(problem, unlimited, Random(0))
+    builder = Builder(problem, unlimited, Random(0))
     try:
-        for rule in _get_rules(problem):
+        for rule in get_rules(problem):
             loadings = builder.build(count[:], rule, available, problem.max_containers)
             plan = tuple(loading.to_load() for loading in loadings)
             score = problem.score(plan)
@@ -140,7 +140,7 @@ def build_plans(problem: Problem, budget: Budget) -> Plan:
     return best
 
 
-def _get_rules(problem: Problem) -> tuple[Rule, ...]:
+def get_rules(problem: Problem) -> tuple[Rule, ...]:
     """Return the rules to try, the best ones first."""
     if not problem.has_doors:
         return RULES
@@ -259,7 +259,7 @@ def _is_changed(space: Space, box: Block, has_physics: bool) -> bool:
     return y1 < b2 or (has_physics and y1 == b2)
 
 
-class _Builder:
+class Builder:
     """Fills containers with the boxes that are left, following a rule.
 
     What is left is a list with how many boxes there are of each kind.
@@ -822,7 +822,7 @@ class _Improvement:
     def __init__(self, problem: Problem, budget: Budget, rng: Random) -> None:
         self._problem = problem
         self._rng = rng
-        self._builder = _Builder(problem, budget, rng)
+        self._builder = Builder(problem, budget, rng)
         self._steps = 0
         self._loadings: list[Loading] = []
         self._left = [box.count for box in problem.boxes]
