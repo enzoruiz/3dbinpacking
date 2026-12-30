@@ -1,6 +1,9 @@
 from itertools import combinations, product
 from typing import TYPE_CHECKING
 
+from .models import Door
+from .webpage import get_stops
+
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
@@ -12,6 +15,7 @@ def plot_bin(packed: "PackedBin") -> "Figure":
     try:
         import matplotlib
         from matplotlib import pyplot
+        from matplotlib.patches import Patch
     except ImportError as error:
         raise ImportError(
             'plot() needs matplotlib. Install it with: pip install "py3dbp[plot]"'
@@ -44,14 +48,29 @@ def plot_bin(packed: "PackedBin") -> "Figure":
             zorder=2,
         )
 
+    items = [colors[n % len(colors)] for n in range(len(packed.placements))]
+    stops = get_stops(packed)
+    order = sorted({stop for stop in stops if stop is not None}, reverse=True)
+    if order:
+        # From dark to light, so that they are different for all eyes.
+        ramp = matplotlib.colormaps["viridis"]
+        last = max(1, len(order) - 1)
+        of_stop = {stop: ramp(0.2 + 0.8 * n / last)[:3] for n, stop in enumerate(order)}
+        items = ["silver" if stop is None else of_stop[stop] for stop in stops]
+        axes.legend(
+            handles=[
+                Patch(facecolor=color, edgecolor="black", label=f"Stop {stop}")
+                for stop, color in of_stop.items()
+            ],
+            loc="upper left",
+            bbox_to_anchor=(-0.25, 1),
+        )
+
     if boxes:
         # In a single call, so that matplotlib sorts what is in front.
         axes.bar3d(
             *zip(*boxes, strict=True),
-            color=[
-                colors[n % len(colors)] if n < len(packed.placements) else "dimgray"
-                for n in range(len(boxes))
-            ],
+            color=[*items, *["dimgray"] * len(bin.fixed)],
             alpha=0.6,
             edgecolor="black",
             linewidth=0.5,
@@ -71,6 +90,27 @@ def plot_bin(packed: "PackedBin") -> "Figure":
             if changes < 3:
                 ends = zip(one, other, strict=True)
                 axes.plot(*ends, color="firebrick", linewidth=0.7, linestyle="--")
+
+    if bin.door is not None:
+        around = (0, 1, 1, 0, 0), (0, 0, 1, 1, 0)
+        if bin.door is Door.FRONT:
+            xs, ys = [width * part for part in around[0]], [depth] * 5
+        else:
+            xs = [width if bin.door is Door.RIGHT else 0.0] * 5
+            ys = [depth * part for part in around[0]]
+        zs = [height * part for part in around[1]]
+        # Behind the items, to not cover them.
+        axes.plot(xs, ys, zs, color="mediumvioletred", linewidth=4, zorder=0.5)
+        axes.text(
+            sum(xs[:2]) / 2,
+            sum(ys[:2]) / 2,
+            height * 1.07,
+            "Door",
+            ha="center",
+            va="bottom",
+            color="mediumvioletred",
+            weight="bold",
+        )
 
     axes.set(xlim=(0, width), ylim=(0, depth), zlim=(0, height))
     axes.set(xlabel="width", ylabel="depth", zlabel="height")

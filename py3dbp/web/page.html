@@ -51,7 +51,7 @@
 <button type="button" id="more" aria-label="One item more">+</button>
 <output id="step-text" for="step"></output>
 </div>
-<p class="hint">From the bottom up. It does not consider the door or the unloading.</p>
+<p id="order" class="hint">From the bottom up. It does not consider the door or the unloading.</p>
 </div>
 <p id="help" class="hint">Drag to turn, use the wheel or two fingers to zoom, and press Shift and drag to move. With the keyboard: arrows, + and -, 0 to start again, and 1 to 4 for the views.</p>
 </section>
@@ -64,8 +64,11 @@
 <dl id="selected-data"></dl>
 </section>
 <details id="kinds" open>
-<summary>Kinds of items</summary>
+<summary id="kinds-title">Kinds of items</summary>
+<div class="choices">
 <label class="check"><input type="checkbox" id="through"> See through</label>
+<button type="button" id="color" hidden></button>
+</div>
 <ul id="kind-list"></ul>
 </details>
 <section aria-labelledby="items-title">
