@@ -265,9 +265,41 @@ print(f"{x / 240:.0%} of the width, {z / 600:.0%} of the depth")
 ```
 
 - `center_of_gravity` is there for every bin, also without limits. It is from the same corner as the positions, and it counts what is `fixed`. The library takes the weight of each item in its middle.
-- The limits are for the bin when it is full and leaves. `pack()` moves the load to follow them, so it can leave free room next to the walls. Fill that room, so that nothing slides.
+- The limits are for the bin when it is full and leaves. For a route with stops, use the axles. `pack()` moves the load to follow them, so it can leave free room next to the walls. Fill that room, so that nothing slides.
 - If the limits do not let an item in, it goes to another bin or stays out, and its reason can be `Reason.BALANCE`.
 - Do not make the limits narrower than you need: with room to choose, more items fit. And `result.is_optimal` is `True` less often, because it is harder to prove.
+
+### Respect the weight on each axle
+
+A truck can be under its total weight and still have too much on one axle. Give its two axles, and `pack()` keeps each one under its limit:
+
+```python
+from py3dbp import Axle
+
+legal = Bin(
+    "Truck",
+    240,
+    240,
+    600,
+    axles=[
+        Axle(-100, 7100, empty_load=4300),  # position, max_load
+        Axle(420, 11500, empty_load=3200),
+    ],
+)
+packed = pack([engine] * 12, [legal], min_support=0.8).bins[0]
+print([round(load) for load in packed.axle_loads])
+```
+
+```text
+[5546, 7354]
+```
+
+- `position` is how far the axle is from the back wall of the bin (`z = 0`). With `Door.FRONT` that wall is the one behind the driver, so the front axle has a position under 0.
+- `empty_load` is what the axle holds when the truck is empty, and `max_load` is its limit with everything. `axle_loads` counts both.
+- A group of axles is one axle, at its middle. In a trailer, the first "axle" is the kingpin, where it rests on the tractor.
+- When the items have stops, the limits hold also after each stop. It matters: with the back of the truck empty, the front axle can hold more than before.
+- An axle never holds less than 0: the truck would lift it.
+- The library takes the weight of each item in its middle, and the numbers are as good as the ones that you give. It does not replace a scale.
 
 ### Choose the boxes of an item
 
@@ -445,7 +477,7 @@ text = json.dumps(result.to_dict())
 
 | | |
 | --- | --- |
-| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume`, `total_weight` and `center_of_gravity`. The last four count what was already in it |
+| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume`, `total_weight`, `center_of_gravity` and `axle_loads`. The last five count what was already in it |
 | `result.unplaced` | The items without a place |
 | `result.unplaced_reasons` | Why each of them has no place |
 | `result.is_complete` | `True` if every item has a place |

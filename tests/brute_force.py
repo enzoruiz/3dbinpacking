@@ -15,6 +15,7 @@ from random import Random
 
 from py3dbp.models import (
     UPRIGHT_ROTATIONS,
+    Axle,
     Balance,
     Bin,
     Door,
@@ -171,6 +172,7 @@ def solve(
         if (
             min_support
             or bin.balance is not None
+            or bin.axles
             or any(limit is not None for limit in limits)
             or any(
                 not item.stackable or item.max_weight_on_top is not None
@@ -183,6 +185,7 @@ def solve(
                 )
                 and (bin.door is None or can_load(chosen, places, bin, taken))
                 and is_balanced(everything, places + taken, bin)
+                and are_axles_right(everything, places + taken, bin)
                 for places in try_all(chosen, size, taken + zones)
             )
         if bin.door is not None:
@@ -315,6 +318,39 @@ def is_balanced(items: Sequence[Item], places: Sequence[Cells], bin: Bin) -> boo
         if limits is not None and not limits[0] <= part <= limits[1]:
             return False
     return True
+
+
+def are_axles_right(items: Sequence[Item], places: Sequence[Cells], bin: Bin) -> bool:
+    """Tell if each axle holds what it can, also after each stop."""
+    for after in {0, *(item.stop or 0 for item in items)}:
+        for axle, other in zip(bin.axles, bin.axles[::-1], strict=True):
+            distance = Fraction(other.position - axle.position)
+            load = Fraction(axle.empty_load)
+            for item, cells in zip(items, places, strict=True):
+                if item.stop is None or item.stop > after:
+                    for _, _, z in cells:
+                        far = Fraction(other.position) - z - Fraction(1, 2)
+                        load += Fraction(item.weight) / len(cells) * far / distance
+            if not 0 <= load <= Fraction(axle.max_load):
+                return False
+    return True
+
+
+def add_axles(rng: Random, bins: Sequence[Bin]) -> list[Bin]:
+    """Return the same bins, most of them with two axles."""
+    axles = {}
+    for bin in bins:
+        if rng.random() < 0.85:
+            depth = int(bin.depth)
+            first = rng.choice((-1, 0, 0, 0.5))
+            second = rng.choice((depth - 0.5, depth, depth, depth + 1))
+            pair = []
+            for position in rng.sample((first, second), 2):
+                empty = rng.choice((0, 0, 1))
+                most = empty + rng.choice((1, 2, 3, 3, 5))
+                pair.append(Axle(position, most, empty_load=empty))
+            axles[bin] = tuple(pair)
+    return [replace_values(bin, axles=axles.get(bin, ())) for bin in bins]
 
 
 def add_balance(rng: Random, bins: Sequence[Bin]) -> list[Bin]:

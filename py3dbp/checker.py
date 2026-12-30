@@ -149,7 +149,7 @@ def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> lis
 def find_balance_problems(bin: Bin, new: Sequence[Placement]) -> list[str]:
     """Return the readable problems of where the weight of a full bin is."""
     placements = (*bin.fixed, *new)
-    return [*_check_center(bin, placements)]
+    return [*_check_center(bin, placements), *_check_axles(bin, placements)]
 
 
 def _check_center(bin: Bin, placements: Sequence[Placement]) -> Iterator[str]:
@@ -174,6 +174,36 @@ def _check_center(bin: Bin, placements: Sequence[Placement]) -> Iterator[str]:
                 f"its center of gravity is at {float(center):.4g} of the {name}, "
                 f"out of the limits of {limits[0]:f} and {limits[1]:f}"
             )
+
+
+def _check_axles(bin: Bin, placements: Sequence[Placement]) -> Iterator[str]:
+    """Look for an axle with too much, or in the air, when leaving and at each stop."""
+    if not bin.axles:
+        return
+    first, second = bin.axles
+    distance = Fraction(second.position) - Fraction(first.position)
+    stops = {p.item.stop for p in placements if p.item.stop is not None}
+    for after in (0, *sorted(stops)):
+        # The torque around the first axle gives what the second one holds.
+        weight = torque = Fraction(0)
+        for p in placements:
+            if p.item.stop is None or p.item.stop > after:
+                heavy = Fraction(p.item.weight)
+                weight += heavy
+                torque += heavy * (Fraction(p.position[2]) - Fraction(first.position))
+                torque += heavy * Fraction(p.size[2]) / 2
+        on_second = torque / distance
+        when = f"after stop {after}, " if after else ""
+        for axle, held in ((first, weight - on_second), (second, on_second)):
+            load = held + Fraction(axle.empty_load)
+            name = f"the axle at {axle.position:f}"
+            if load > Fraction(axle.max_load):
+                yield (
+                    f"{when}{name} holds {float(load):.6g}, more than its limit "
+                    f"of {axle.max_load:f}"
+                )
+            elif load < 0:
+                yield f"{when}{name} is in the air: it would hold {float(load):.6g}"
 
 
 def _check_apart(packed: PackedBin, apart: Iterable[tuple[str, str]]) -> Iterator[str]:

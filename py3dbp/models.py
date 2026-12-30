@@ -247,6 +247,43 @@ class Balance:
 
 
 @dataclass(frozen=True, init=False)
+class Axle:
+    """One of the two places where a truck rests: an axle, or a group of them.
+
+    position is along the depth of the bin, from the same corner as the items, and it
+    can be out of the bin. max_load is the most that it holds, and empty_load is what it
+    already holds without items.
+    """
+
+    position: Decimal
+    max_load: Decimal
+    empty_load: Decimal
+
+    def __init__(
+        self, position: Number, max_load: Number, *, empty_load: Number = 0
+    ) -> None:
+        values = {
+            "position": to_decimal("axle", "position", position),
+            "max_load": not_negative("axle", "max_load", max_load),
+            "empty_load": not_negative("axle", "empty_load", empty_load),
+        }
+        if values["empty_load"] > values["max_load"]:
+            raise ValueError(
+                f"axle: empty_load is {values['empty_load']:f}, "
+                f"over its max_load of {values['max_load']:f}"
+            )
+        for key, value in values.items():
+            object.__setattr__(self, key, value)
+
+    def to_dict(self) -> dict[str, float]:
+        return {
+            "position": float(self.position),
+            "max_load": float(self.max_load),
+            "empty_load": float(self.empty_load),
+        }
+
+
+@dataclass(frozen=True, init=False)
 class Bin:
     """One bin. To have several equal ones, repeat it: [Bin("box", 9, 9, 9)] * 5.
 
@@ -258,6 +295,9 @@ class Bin:
 
     balance says where the center of gravity has to be when the bin is full. The fixed
     items count.
+
+    axles are the two places where a truck rests. Each one holds from 0 to its limit,
+    also after each stop.
     """
 
     name: str
@@ -271,6 +311,7 @@ class Bin:
     blocked: tuple[Space, ...] = field(default=())
     door: Door | None = field(default=None)
     balance: Balance | None = field(default=None)
+    axles: tuple[Axle, ...] = field(default=())
 
     def __init__(
         self,
@@ -286,6 +327,7 @@ class Bin:
         blocked: Iterable[Space] = (),
         door: Door | None = None,
         balance: Balance | None = None,
+        axles: Iterable[Axle] = (),
     ) -> None:
         if door is not None and not isinstance(door, Door):
             raise TypeError(f"{name}: door must be a Door, got {door!r}")
@@ -306,6 +348,7 @@ class Bin:
             "blocked": _read_all(name, "blocked", blocked, Space),
             "door": door,
             "balance": balance,
+            "axles": _read_axles(name, axles),
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
@@ -358,6 +401,21 @@ def _read_stop(owner: str, stop: int) -> int:
     if number < 1:
         raise ValueError(f"{owner}: stop must be 1 or more, got {stop}")
     return number
+
+
+def _read_axles(owner: str, axles: Iterable[Axle]) -> tuple[Axle, ...]:
+    axles = _read_all(owner, "axles", axles, Axle)
+    if len(axles) not in (0, 2):
+        raise ValueError(
+            f"{owner}: axles needs two of them, got {len(axles)}. A group of axles "
+            "counts as one, at its middle"
+        )
+    if axles and axles[0].position == axles[1].position:
+        raise ValueError(
+            f"{owner}: the two axles are at {axles[0].position:f}. A group of axles "
+            "counts as one, at its middle"
+        )
+    return axles
 
 
 def _read_range(

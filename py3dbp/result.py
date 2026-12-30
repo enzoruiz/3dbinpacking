@@ -65,6 +65,23 @@ class PackedBin:
 
         return find_center(0), find_center(1), find_center(2)
 
+    @property
+    def axle_loads(self) -> tuple[float, ...]:
+        """What each axle holds when the bin leaves, with its empty_load."""
+        return tuple(float(load) for load in self._find_axle_loads())
+
+    def _find_axle_loads(self) -> list[Fraction]:
+        loads = []
+        for axle, other in zip(self.bin.axles, self.bin.axles[::-1], strict=True):
+            load = Fraction(axle.empty_load)
+            far = Fraction(other.position)
+            for p in self._everything:
+                center = Fraction(p.position[2]) + Fraction(p.size[2]) / 2
+                part = (far - center) / (far - Fraction(axle.position))
+                load += part * Fraction(p.item.weight)
+            loads.append(load)
+        return loads
+
     def empty_spaces(self) -> tuple[Space, ...]:
         """Return the largest empty spaces, the biggest first.
 
@@ -134,6 +151,7 @@ class PackedBin:
             "volume_usage": self.volume_usage,
             "total_weight": float(self.total_weight),
             "center_of_gravity": None if center is None else list(center),
+            "axle_loads": list(self.axle_loads),
             "fixed": [placement.to_dict() for placement in self.bin.fixed],
             "shelves": [shelf.to_dict() for shelf in self.bin.shelves],
             "blocked": [zone.to_dict() for zone in self.bin.blocked],
@@ -297,4 +315,5 @@ def _describe_bin(bin: Bin) -> dict[str, Any]:
         "cost": float(bin.cost),
         "door": None if bin.door is None else bin.door.value,
         "balance": None if bin.balance is None else bin.balance.to_dict(),
+        "axles": [axle.to_dict() for axle in bin.axles],
     }

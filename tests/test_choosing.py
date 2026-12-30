@@ -428,6 +428,7 @@ def test_the_plain_values_have_everything():
                 "cost": 0.5,
                 "door": None,
                 "balance": None,
+                "axles": [],
                 "uses": 1,
             }
         ],
