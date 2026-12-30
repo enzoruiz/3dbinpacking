@@ -4,6 +4,7 @@ A short summary of what each version brings. Newest first.
 
 ## Unreleased
 
+- **New:** know which boxes to buy with `choose_bins(orders, bins, sizes)`. Give it your past orders and the boxes that you could buy, and it finds the few sizes that cost you less (#86).
 - **New:** load a truck with several stops. Say where the door is with `Bin(..., door=Door.FRONT)`, and where each item goes out with `Item(..., stop=1)`. Nothing closes the way of what goes out first, and `placements` is the order to load (#87).
 - **New:** `check()` also looks at that order. `to_dict()` has the `door` of each bin and the `stop` of each item (#87).
 
