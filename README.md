@@ -1,7 +1,7 @@
 # py3dbp: 3D bin packing for Python
 
 [![CI](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml/badge.svg)](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/badge/pypi-v2.1.0-blue)](https://pypi.org/project/py3dbp/)
+[![PyPI](https://img.shields.io/badge/pypi-v2.2.0-blue)](https://pypi.org/project/py3dbp/)
 [![Python versions](https://img.shields.io/pypi/pyversions/py3dbp)](https://pypi.org/project/py3dbp/)
 
 You have some items and some boxes. py3dbp tells you which boxes to use and where to put each item, and shows it to you in 3D.

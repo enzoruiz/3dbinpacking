@@ -29,7 +29,7 @@ The first run downloads the known cases to `benchmarks/data`. Some lines of thpa
 
 ## 2.0 and 1.4.1
 
-2.1 is not in the tables, because it gives the same results as 2.0 in these cases, in about the same time. What is new in it is only used if you ask for it.
+2.1 and 2.2 are not in the tables, because they give the same results as 2.0 in these cases, in about the same time. What is new in them is only used if you ask for it.
 
 Up to 50 cases of each group. cut-1000 is not here, because 1.4.1 needs too long for it. 1.4.1 uses `bigger_first=True, distribute_items=True`, its best options.
 

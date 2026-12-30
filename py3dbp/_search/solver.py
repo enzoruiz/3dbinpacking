@@ -27,7 +27,7 @@ def solve(
     """Return a plan, and what is proved about any other plan.
 
     effort multiplies the work of each step. A deadline only stops before: unlike
-    time_limit, it never asks for more work.
+    time_limit, it never asks for more work. Give only one of them.
     """
     if not problem.boxes:
         return (), Bounds(0, 0)
