@@ -337,6 +337,10 @@ def make_problem(
     same_bins: dict[_Kind, list[int]] = {}
     for n, bin in enumerate(bins):
         max_weight = weigh(bin.max_weight)
+        if bin.axles:  # they cannot hold more than both together
+            free = sum(Fraction(a.max_load) - Fraction(a.empty_load) for a in bin.axles)
+            on_axles = int(free / heaviness)
+            max_weight = on_axles if max_weight is None else min(max_weight, on_axles)
         cost = int(Fraction(bin.cost) / price)
         refused = {group for group, home in homes.items() if home != n}
         inside = []
@@ -358,7 +362,7 @@ def make_problem(
             Placed(0, *to_units(zone.position), *to_units(zone.size)).region
             for zone in bin.blocked
         ]
-        limits = _find_limits(bin, inside, fixed_boxes, length)
+        limits = _find_limits(bin, inside, fixed_boxes, length, heaviness)
         key = _Kind(
             to_units(bin.size),
             max_weight,
@@ -473,13 +477,23 @@ def _make_container(
 
 
 def _find_limits(
-    bin: Bin, fixed: Sequence[Placed], fixed_boxes: Sequence[Box], unit: Fraction
+    bin: Bin,
+    fixed: Sequence[Placed],
+    fixed_boxes: Sequence[Box],
+    length: Fraction,
+    heaviness: Fraction,
 ) -> tuple[Limit, ...]:
     """Return the limits on where the weight of a bin is, in whole numbers."""
     weights = [fixed_boxes[p.box].weight for p in fixed]
     limits = []
 
-    def add(axis: int, slope: Fraction, constant: Fraction, most: Fraction) -> None:
+    def add(
+        axis: int,
+        slope: Fraction,
+        constant: Fraction,
+        most: Fraction,
+        every_stop: bool = False,
+    ) -> None:
         centers = [2 * p[1 + axis] + p[4 + axis] for p in fixed]
         moment = sum(w * c for w, c in zip(weights, centers, strict=True))
         most -= slope * moment + constant * sum(weights)
@@ -490,7 +504,7 @@ def _find_limits(
                 int(slope * common),
                 int(constant * common),
                 int(most * common),
-                every_stop=False,
+                every_stop,
             )
         )
 
@@ -499,9 +513,17 @@ def _find_limits(
         sides = ((0, bin.balance.width, bin.width), (2, bin.balance.depth, bin.depth))
         for axis, limit, side in sides:
             if limit is not None:
-                low, high = (2 * Fraction(n) * Fraction(side) / unit for n in limit)
+                low, high = (2 * Fraction(n) * Fraction(side) / length for n in limit)
                 add(axis, -one, low, zero)
                 add(axis, one, -high, zero)
+    for axle, other in zip(bin.axles, bin.axles[::-1], strict=True):
+        # A box of weight w and center c puts w * (far - c) / (far - near) on an axle.
+        near, far = (Fraction(a.position) / length for a in (axle, other))
+        slope, constant = Fraction(-1, 2) / (far - near), far / (far - near)
+        empty = Fraction(axle.empty_load) / heaviness
+        most = Fraction(axle.max_load) / heaviness
+        add(2, slope, constant, most - empty, every_stop=True)
+        add(2, -slope, -constant, empty, every_stop=True)
     return tuple(limits)
 
 

@@ -96,7 +96,7 @@ def _is_out_for_balance(result: "PackingResult", item: Item) -> bool:
         bins += [PackedBin(bin, ()) for bin in free]
     rotations = {rotation.apply(item.size): rotation for rotation in item.rotations}
     for packed in bins:
-        if packed.bin.balance is None:
+        if packed.bin.balance is None and not packed.bin.axles:
             continue
         for space in packed.empty_spaces():
             for size, rotation in rotations.items():
@@ -150,6 +150,10 @@ def _get_rooms(bin: Bin) -> list[_Room]:
         if bin.max_weight is not None:
             fixed = (Fraction(p.item.weight) for p in bin.fixed)
             limits.append(Fraction(bin.max_weight) - sum(fixed))
+        if bin.axles:  # both together
+            most = sum(Fraction(a.max_load) - Fraction(a.empty_load) for a in bin.axles)
+            fixed = (Fraction(p.item.weight) for p in bin.fixed)
+            limits.append(Fraction(most - sum(fixed)))
 
         # A space never crosses a shelf, so only the nearest one below holds it.
         floor = Fraction(space.position[1])

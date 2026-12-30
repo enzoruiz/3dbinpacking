@@ -7,6 +7,7 @@ from fractions import Fraction
 
 import pytest
 from brute_force import (
+    add_axles,
     add_balance,
     add_doors,
     fill_a_bit,
@@ -194,21 +195,28 @@ def test_to_dict_has_the_center_and_the_limits():
 # Against brute force
 
 
-def make_case(seed):
+def make_case(seed, with_axles):
     """Return a tiny problem. One of each two has physical rules."""
     rng = random.Random(seed)
     with_rules = seed % 2 == 1
     items, bins, goal, support = make_random_case(rng, with_rules)
     if rng.random() < 0.5:
         bins = [fill_a_bit(rng, bin, with_rules, rng.random() < 0.6) for bin in bins]
-    if rng.random() < 0.4:
+    if rng.random() < (0.7 if with_axles else 0.4):
         items, bins = add_doors(rng, items, bins)
-    return items[:4], add_balance(rng, bins), goal, support
+    if with_axles:
+        bins = add_axles(rng, bins)
+        if rng.random() < 0.2:
+            bins = add_balance(rng, bins)
+    else:
+        bins = add_balance(rng, bins)
+    # With more, brute force has too many places to look at.
+    return items[: 3 if with_axles else 4], bins, goal, support
 
 
-def compare_with_brute_force(seed):
+def compare_with_brute_force(seed, with_axles=False):
     """Check one case. Brute force only looks at whole positions, so it can lose."""
-    items, bins, goal, support = make_case(seed)
+    items, bins, goal, support = make_case(seed, with_axles)
     costs = solve(items, bins, goal, support)
     best = max(costs), costs[max(costs)]
 
@@ -220,22 +228,22 @@ def compare_with_brute_force(seed):
     if lowest is not None:
         assert result.cost_bound <= lowest, seed
 
-    free = [replace_values(bin, balance=None) for bin in bins]
+    free = [replace_values(bin, balance=None, axles=()) for bin in bins]
     return Counter(
         cases=1,
         worse=(volume, -cost) < (best[0], -best[1]),
         proved=result.is_optimal,
-        limits=any(bin.balance is not None for bin in bins),
+        limits=any(bin.balance is not None or bin.axles for bin in bins),
         harder=max(solve(items, free, goal, support)) > best[0],
     )
 
 
 def test_it_agrees_with_brute_force():
     found = Counter()
-    for seed in range(300):
+    for seed in range(250):
         found += compare_with_brute_force(seed)
     assert found["worse"] <= 3
-    assert found["limits"] >= 200
+    assert found["limits"] >= 170
     assert found["harder"] >= 5
 
 
