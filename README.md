@@ -100,6 +100,7 @@ It is a single file that works without internet and without Python. **Send it to
 | Turn the box | Drag with the mouse or one finger |
 | Zoom | Use the wheel or two fingers |
 | Follow the packing | Move **Step by step**: the items appear one by one, from the bottom up. With a door, in the order to load them |
+| See each stop | With stops, each one has its color. Hide a stop to see the truck after it. **Color by kind** shows what each item is |
 | Find an item | Click it, in the box or in the list. You can also search it by name |
 | See behind | Hide some kinds of items, or choose **See through** |
 
@@ -111,7 +112,7 @@ The buttons **Front**, **Side** and **Top** show the box as on a plan:
 
 ![The box from above](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/from-the-top.png)
 
-For a page with only one box, use `result.bins[0].to_html()`. If you need an image for a document, `result.bins[0].plot()` draws one with matplotlib: install it with `pip install "py3dbp[plot]"`.
+For a page with only one box, use `result.bins[0].to_html()`. If you need an image for a document, `result.bins[0].plot()` draws one with matplotlib: install it with `pip install "py3dbp[plot]"`. It shows the door and the stops too.
 
 ## How do I...?
 
@@ -230,6 +231,10 @@ for number, placement in enumerate(result.bins[0].placements, 1):
 3. Chair of stop 1 at (45, 70, 0)
 4. Washer of stop 1 at (0, 0, 100)
 ```
+
+The page shows the door, and each stop with its color. The list goes in the order to load, so the last stop is the first one. This is a larger truck, with three stops:
+
+![A truck with its door and the items of three stops, each stop in its color](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/truck.png)
 
 - `placements` is the order to load. Each item has a free way to its place, and what it rests on is already in.
 - The same order from the end to the start is the order to unload. At each stop, its items go out one by one, and you do not move any other.

@@ -3,7 +3,7 @@
   --line: #d3dae3; --accent: #1558c0; --accent-soft: #e3edfb;
   --good: #14693a; --good-soft: #dff3e7; --warn: #8a4b00; --warn-soft: #fdeed7;
   --floor: #dbe2ec; --frame: #64748b; --edge: #1b2430; --mark: #0b3f94;
-  --shelf: #8c6d46; --zone: #a63d2f;
+  --shelf: #8c6d46; --zone: #a63d2f; --door: #b0128a;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -11,7 +11,7 @@
     --line: #364252; --accent: #8ab8ff; --accent-soft: #22344f;
     --good: #86dca8; --good-soft: #173526; --warn: #ffc37a; --warn-soft: #3d2b12;
     --floor: #263140; --frame: #8a9ab0; --edge: #0a0e13; --mark: #ffffff;
-    --shelf: #b8946a; --zone: #ff9b8a;
+    --shelf: #b8946a; --zone: #ff9b8a; --door: #ff6fd8;
   }
 }
 * { box-sizing: border-box; }
@@ -99,6 +99,7 @@ aside { grid-area: items; display: flex; flex-direction: column; gap: 14px; min-
   background: var(--panel); border: 1px solid var(--line);
   font-size: 13px; white-space: nowrap;
 }
+#labels .door { border: 2px solid var(--door); font-weight: 650; }
 #tip { pointer-events: none; max-width: 260px; overflow: hidden; text-overflow: ellipsis; border-color: var(--accent); }
 .buttons { position: absolute; top: 10px; display: flex; gap: 5px; }
 #views { left: 10px; }
@@ -119,6 +120,13 @@ summary { cursor: pointer; }
 .check input { flex: none; width: 17px; height: 17px; margin: 0; }
 .check span { overflow-wrap: anywhere; min-width: 0; }
 .check em { margin-left: auto; font-style: normal; color: var(--soft); white-space: nowrap; }
+.choices { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 10px; }
+.check:has(:disabled) { opacity: .5; cursor: default; }
+#kind-list.by-kind h3 .color { visibility: hidden; }
+#kind-list .stop { padding: 3px 0; }
+#kind-list .stop + li { border-top: 1px solid var(--line); }
+#kind-list .stop ul { padding-left: 25px; }
+#kind-list .stop ul .check { padding: 4px 0; }
 #kind-list { max-height: 210px; overflow: auto; border-top: 1px solid var(--line); }
 .color { flex: none; width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--edge); }
 .color.shelf { height: 6px; background: var(--shelf); }

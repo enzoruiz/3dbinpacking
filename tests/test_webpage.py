@@ -16,6 +16,7 @@ from matplotlib import image
 
 from py3dbp import (
     Bin,
+    Door,
     Goal,
     Item,
     PackedBin,
@@ -208,7 +209,8 @@ def get_middle(browser):
 def get_colors(browser):
     """Return the color of each kind, by its name."""
     colors = browser.run(
-        "Object.fromEntries([...document.querySelectorAll('#kind-list label')].map(e =>"
+        "Object.fromEntries([...document.querySelectorAll('#kind-list label')].filter("
+        "e => getComputedStyle(e.children[1]).visibility === 'visible').map(e =>"
         "[e.children[2].textContent, getComputedStyle(e.children[1]).backgroundColor]))"
     )
     return {
@@ -788,3 +790,383 @@ def test_what_is_under_a_shelf_can_be_seen(browser, tmp_path):
     browser.press("#kind-list input")  # the first kind is "low"
     without = take_photo(browser, tmp_path)[y, x]
     assert abs(with_low - without).max() > 0.05
+
+
+# The door and the stops of the route.
+
+BOX = {stop: Item("box", 4, 4, 4, 1, rotations=FIXED, stop=stop) for stop in (1, 2)}
+SOFA = Item("sofa", 4, 8, 4, 5, rotations=FIXED, stop=3)
+CUP = Item("cup", 4, 4, 2, 1, rotations=FIXED, stop=1)
+
+
+def make_route(door=Door.FRONT):
+    """A sofa at the back, a box and a cup in front of it, and a box on the right."""
+    placements = (
+        put(SOFA, 0, 0, 0),
+        put(BOX[2], 0, 0, 4),
+        put(CUP, 0, 0, 8),
+        put(BOX[1], 6, 0, 0),
+    )
+    return PackedBin(Bin("truck", 10, 10, 10, door=door), placements)
+
+
+ROUTE = make_route()
+STOPS = ["Stop 3", "Stop 2", "Stop 1"]
+IN_LIST = "document.querySelectorAll('#kind-list input')"
+
+
+def make_stops(count):
+    """A truck with one item for each stop, one behind another."""
+    placements = [
+        put(Item(f"item {stop}", 9, 9, 1, stop=stop), 0, 0, count - stop)
+        for stop in range(count, 0, -1)
+    ]
+    return PackedBin(Bin("truck", 10, 10, count, door=Door.FRONT), tuple(placements))
+
+
+def get_stop_colors(browser):
+    colors = get_colors(browser)
+    return {name: color for name, color in colors.items() if name in STOPS}
+
+
+def get_lightness(color):
+    red, green, blue = (value**2.2 for value in color)
+    return (0.2126 * red + 0.7152 * green + 0.0722 * blue) ** (1 / 2.4)
+
+
+def get_shown(browser):
+    """Return the items of the list that are in the drawing now."""
+    return browser.run(
+        "[...document.querySelectorAll('#item-list button:not(.later) b')]"
+        ".map(e => e.textContent)"
+    )
+
+
+def get_boxes_of(browser, selector):
+    return browser.run(
+        f"[...document.querySelectorAll('{selector}')].filter(e => !e.hidden).map(e =>"
+        "{ const r = e.getBoundingClientRect();"
+        "return [r.left, r.top, r.right, r.bottom]; })"
+    )
+
+
+@pytest.mark.parametrize("door", Door)
+def test_the_data_of_the_door_and_the_stops(door):
+    data = read_data(make_route(door).to_html())
+    (packed,) = data["bins"]
+    assert packed["door"] == door.value
+    # In the order of the placements, and each one with its stop at the end.
+    assert [item[1:] for item in packed["items"]] == [
+        [["0", "0", "0"], ["4", "8", "4"], "WHD", 3],
+        [["0", "0", "4"], ["4", "4", "4"], "WHD", 2],
+        [["0", "0", "8"], ["4", "4", "2"], "WHD", 1],
+        [["6", "0", "0"], ["4", "4", "4"], "WHD", 1],
+    ]
+    # A box is of the same kind at each stop, so it has one color.
+    assert [data["kinds"][item[0]]["name"] for item in packed["items"]] == [
+        *("sofa", "box", "cup", "box")
+    ]
+    assert len(data["kinds"]) == 3
+
+
+def test_the_items_without_a_place_have_their_stop():
+    truck = Bin("truck", 1, 1, 1, door=Door.FRONT)
+    items = [Item("box", 5, 5, 5, stop=stop) for stop in (1, 2, 2)]
+    data = read_data(pack(items, [truck]).to_html())
+    assert [(one["count"], one["stop"]) for one in data["unplaced"]] == [(1, 1), (2, 2)]
+
+
+def test_the_data_without_a_door_is_the_same_as_before():
+    left = Item("left", 9, 9, 9)
+    data = read_data(make_result([SCENE, OTHER], [left]).to_html())
+    for packed in data["bins"]:
+        assert list(packed) == [
+            *("name", "size", "weight", "maxWeight", "usage", "items", "extras")
+        ]
+        assert all(len(item) == 4 for item in packed["items"])
+    for kind in data["kinds"]:
+        assert list(kind) == ["name", "size", "weight"]
+    assert list(data["unplaced"][0]) == ["name", "size", "weight", "count", "reason"]
+
+
+@needs_chrome
+def test_without_a_door_the_page_says_nothing_about_it(browser):
+    browser.open(SCENE.to_html(), "#item=1")
+    text = browser.text("body")
+    assert "From the bottom up. It does not consider the door or the unloading." in text
+    assert "Door" not in text
+    assert "Stop" not in text
+    assert "Color by" not in text
+
+
+@needs_chrome
+@pytest.mark.parametrize("door", Door)
+def test_the_door_is_a_frame_on_its_side(browser, tmp_path, door):
+    # Next to each edge of the bin: on the left, on the right, below and above. Not in
+    # the middle, where the sizes are. From far, it is a little smaller.
+    outs = (0.008, 0.013)
+    points = [
+        [(-out, 0.2) for out in outs],
+        [(1 + out, 0.2) for out in outs],
+        [(0.2, -out) for out in outs],
+        [(0.2, 1 + out) for out in outs],
+    ]
+    # In the view from its own side, it is all around. In the others, at one edge.
+    seen = {
+        Door.FRONT: {"side": 0, "top": 2},
+        Door.LEFT: {"front": 0, "top": 0},
+        Door.RIGHT: {"front": 1, "top": 1},
+    }[door]
+    for dark in (False, True):
+        for view in ("front", "side", "top"):
+            page = make_route(door).to_html()
+            browser.open(page, f"#view={view}", dark=dark)
+            text = browser.run(
+                "getComputedStyle(document.documentElement).getPropertyValue('--door')"
+            ).strip()
+            color = [int(text[n : n + 2], 16) / 255 for n in (1, 3, 5)]
+            photo = take_photo(browser, tmp_path)
+            found = [
+                any(
+                    find_name(photo, {"Door": color}, *get_place(browser, x, y))
+                    for x, y in places
+                )
+                for places in points
+            ]
+            expected = [seen.get(view, n) == n for n in range(4)]
+            assert found == expected, (view, dark)
+            assert "Door" in browser.text("#labels")
+
+
+@needs_chrome
+def test_the_door_covers_no_item_and_takes_no_click(browser, tmp_path):
+    browser.open(ROUTE.to_html(), "#view=front")
+    colors = get_stop_colors(browser)
+    photo = take_photo(browser, tmp_path)
+    for x, y, stop, name in (
+        (0.02, 0.2, "Stop 1", "3. cup"),
+        (0.98, 0.02, "Stop 1", "4. box"),
+        (0.2, 0.6, "Stop 3", "1. sofa"),
+    ):
+        assert find_name(photo, colors, *get_place(browser, x, y)) == stop
+        browser.click(*get_place(browser, x, y))
+        assert browser.text("#selected-title") == name
+        browser.type("Escape")
+    browser.click(*get_place(browser, -0.013, 0.5))
+    assert is_nothing_selected(browser)
+
+
+@needs_chrome
+@pytest.mark.parametrize("door", Door)
+@pytest.mark.parametrize("width", [1280, 360])
+def test_the_word_of_the_door_is_over_nothing_else(browser, door, width):
+    for sides in ((10, 10, 10), (240, 240, 600), (10, 30, 10)):
+        full = put(Item("full", *sides, rotations=FIXED), 0, 0, 0)
+        page = PackedBin(Bin("truck", *sides, door=door), (full,)).to_html()
+        for view in ("3d", "front", "side", "top"):
+            browser.open(page, f"#view={view}", width=width, height=800)
+            (word,) = get_boxes_of(browser, "#labels .door")
+            others = get_boxes_of(browser, "#labels span:not(.door), .buttons")
+            for left, top, right, bottom in others:
+                apart = right <= word[0] or word[2] <= left
+                assert apart or bottom <= word[1] or word[3] <= top, (sides, view)
+            for x in (word[0], word[2]):
+                for y in (word[1], word[3]):
+                    browser.mouse("mouseMoved", x, y)
+                    hidden = "document.querySelector('#tip').hidden"
+                    assert browser.run(hidden), (sides, view)
+
+
+@needs_chrome
+def test_the_steps_are_the_order_to_load(browser):
+    browser.open(ROUTE.to_html(), "#step=0")
+    assert "This is the order to load." in browser.text("#steps")
+    assert "It does not consider the door" not in browser.text("body")
+    assert browser.text("#bin-data").endswith("door at the front")
+    for shown in (["1. sofa"], ["1. sofa", "2. box"], ["1. sofa", "2. box", "3. cup"]):
+        browser.press("#more")
+        assert get_shown(browser) == shown
+
+    # Each bin says its own.
+    browser.open(make_result([ROUTE, SCENE]).to_html(), "#bin=2")
+    assert "It does not consider the door" in browser.text("#steps")
+    assert "Stop" not in browser.text("aside")
+    assert "Door" not in browser.text("#labels")
+    browser.press("#bin-list button")
+    assert "This is the order to load." in browser.text("#steps")
+    assert "Stop 3" in browser.text("aside")
+
+
+@needs_chrome
+def test_a_door_without_stops(browser):
+    items = [Item("a", 1, 1, 1)] * 2
+    page = pack(items, [Bin("truck", 1, 1, 2, door=Door.LEFT)]).to_html()
+    browser.open(page, "#item=1")
+    assert "This is the order to load." in browser.text("#steps")
+    assert "Door" in browser.text("#labels")
+    assert "Stop" not in browser.text("aside")
+    assert "Color by" not in browser.text("aside")
+
+
+@needs_chrome
+def test_the_lists_have_one_part_for_each_stop(browser):
+    browser.open(ROUTE.to_html())
+    headings = "[...document.querySelectorAll('%s h3')].map(e => e.innerText.trim())"
+    assert browser.run(headings % "#item-list") == STOPS
+    names = "[...document.querySelectorAll('#kind-list label span')]"
+    assert browser.run(names + ".map(e => e.textContent)") == [
+        *("Stop 3", "sofa", "Stop 2", "box", "Stop 1", "cup", "box")
+    ]
+    amounts = "[...document.querySelectorAll('#kind-list em')].map(e => e.textContent)"
+    assert browser.run(amounts) == ["1", "1", "1", "1", "2", "1", "1"]
+
+    # A part without any item that has the name is not there.
+    browser.run("document.querySelector('#search').value = 'box'")
+    browser.run("document.querySelector('#search').dispatchEvent(new Event('input'))")
+    lines = browser.text("#item-list").splitlines()
+    assert [line for line in lines if not line.startswith(("at ", "size "))] == [
+        *("Stop 2", "2. box", "Stop 1", "4. box")
+    ]
+
+
+@needs_chrome
+def test_the_color_is_of_the_stop_or_of_the_kind(browser, tmp_path):
+    browser.open(ROUTE.to_html(), "#view=front")
+    cup, sofa, box = (
+        get_place(browser, *point) for point in ((0.2, 0.2), (0.2, 0.6), (0.8, 0.2))
+    )
+    assert browser.text("#color") == "Color by kind"
+    photo, colors = take_photo(browser, tmp_path), get_stop_colors(browser)
+    seen = [find_name(photo, colors, *place) for place in (cup, sofa, box)]
+    assert seen == ["Stop 1", "Stop 3", "Stop 1"]
+
+    browser.press("#color")
+    assert browser.text("#color") == "Color by stop"
+    photo, colors = take_photo(browser, tmp_path), get_colors(browser)
+    assert list(colors) == ["sofa", "box", "cup"]
+    seen = [find_name(photo, colors, *place) for place in (cup, sofa, box)]
+    assert seen == ["cup", "sofa", "box"]
+
+    browser.press("#color")
+    assert list(get_colors(browser))[0] == "Stop 3"
+
+
+@needs_chrome
+@pytest.mark.parametrize("dark", [False, True])
+def test_many_stops_have_colors_that_are_easy_to_tell_apart(browser, dark):
+    browser.open(make_stops(40).to_html(), dark=dark)
+    colors = get_colors(browser)
+    colors = [colors[f"Stop {stop}"] for stop in range(1, 41)]
+    assert len(set(map(tuple, colors))) == 40
+    for n, color in enumerate(colors[:12]):
+        for other in colors[:n]:
+            assert sum(abs(a - b) for a, b in zip(color, other, strict=True)) > 0.2
+    for one, other in zip(colors, colors[1:12], strict=False):
+        assert abs(get_lightness(one) - get_lightness(other)) > 0.05
+
+
+@needs_chrome
+def test_what_is_selected_says_its_stop(browser):
+    browser.open(ROUTE.to_html(), "#view=front&item=2")
+    assert browser.text("#selected-data").splitlines()[:2] == ["Stop", "2"]
+    assert browser.text("#status") == "box selected, at 0, 0, 4, stop 2"
+    x, y = get_place(browser, 0.2, 0.2)
+    browser.mouse("mouseMoved", x, y)
+    assert browser.text("#tip") == "cup, stop 1"
+
+
+@needs_chrome
+def test_a_stop_can_be_hidden(browser, tmp_path):
+    browser.open(ROUTE.to_html(), "#view=front")
+    place, colors = get_place(browser, 0.2, 0.2), get_stop_colors(browser)
+
+    def look():
+        return find_name(take_photo(browser, tmp_path), colors, *place)
+
+    def press(number):
+        browser.run(IN_LIST + f"[{number}].click()")
+        browser.wait()
+
+    # The checks: stop 3, sofa, stop 2, box, stop 1, cup, box.
+    assert look() == "Stop 1"
+    press(4)
+    assert get_shown(browser) == ["1. sofa", "2. box"]
+    assert look() == "Stop 2"
+
+    # The box of stop 2 is hidden alone, and then both stops come back.
+    press(3)
+    assert get_shown(browser) == ["1. sofa"]
+    assert look() == "Stop 3"
+    press(4)
+    assert get_shown(browser) == ["1. sofa", "3. cup", "4. box"]
+
+    # A kind that was hidden stays hidden when its stop comes back.
+    press(2)
+    press(2)
+    assert get_shown(browser) == ["1. sofa", "3. cup", "4. box"]
+
+    # With the steps, only what is loaded and not hidden is there.
+    press(4)
+    browser.press("#less")
+    press(4)
+    assert get_shown(browser) == ["1. sofa", "3. cup"]
+
+    # What is selected in the list is always shown, also from a stop that is hidden.
+    press(2)
+    browser.press("#item-list li:nth-child(4) button")
+    assert browser.text("#selected-title") == "2. box"
+    assert "2. box" in get_shown(browser)
+    assert browser.run(IN_LIST + "[2].checked && " + IN_LIST + "[3].checked")
+    press(2)
+    assert is_nothing_selected(browser)
+
+    browser.press("#color")
+    browser.press("#through")
+    assert get_shown(browser) == ["1. sofa", "3. cup"]
+
+
+@needs_chrome
+def test_the_stops_with_only_the_keyboard(browser):
+    browser.open(ROUTE.to_html())
+    browser.run("document.querySelector('#through').focus()")
+    focus = "document.activeElement"
+    browser.type("Tab")
+    assert browser.run(focus + ".id") == "color"
+    browser.type("Enter")
+    assert browser.text("#color") == "Color by stop"
+    browser.type(" ")
+    assert browser.text("#color") == "Color by kind"
+
+    browser.type("Tab")
+    assert browser.run(focus + ".closest('label').innerText").startswith("Stop 3")
+    browser.type(" ")
+    assert get_shown(browser) == ["2. box", "3. cup", "4. box"]
+    assert browser.run(focus + ".checked") is False
+    browser.type(" ")
+    assert len(get_shown(browser)) == 4
+
+
+@needs_chrome
+def test_a_route_on_a_narrow_screen(browser):
+    page = make_stops(12).to_html()
+    browser.open(page, "#item=1", width=360, height=740, mobile=True)
+    assert browser.run("document.documentElement.scrollWidth") <= 360
+
+
+@needs_chrome
+def test_both_ways_to_draw_a_route_give_the_same(tmp_path):
+    photos = []
+    for options in ([], ["--disable-3d-apis"]):
+        browser = Browser(*options)
+        try:
+            taken = []
+            for door in Door:
+                for address in ("", "#item=2", "#view=top", "#view=side"):
+                    browser.open(make_route(door).to_html(), address)
+                    taken.append(take_photo(browser, tmp_path))
+            photos.append(taken)
+        finally:
+            browser.close()
+    for one, other in zip(*photos, strict=True):
+        different = abs(one - other).max(axis=2) > 0.1
+        assert different.mean() < 0.01  # only some points of the edges
