@@ -27,6 +27,7 @@ from py3dbp import (
 )
 from py3dbp._search.bounds import Bounds
 from py3dbp._search.problem import Load, Placed
+from py3dbp._search.solver import solve as solve_problem
 
 MUG = Item("Mug", 10, 10, 10)
 ORDERS = [[MUG]] * 4 + [[MUG] * 2] + [[MUG] * 4] * 2
@@ -262,6 +263,33 @@ def test_candidates_can_have_shelves_and_blocked_zones():
 
 
 # The time limit
+
+
+def test_the_incomplete_orders_do_not_go_over_the_time_limit(monkeypatch):
+    calls = []
+
+    def watch(problem, time_limit, effort, deadline):
+        calls.append((effort, deadline))
+        return solve_problem(problem, time_limit, effort, deadline)
+
+    monkeypatch.setattr("py3dbp.packing.solve", watch)
+    rng = random.Random(4)
+    parts = [
+        Item(f"part-{n}", *(rng.randint(5, 20) for _ in range(3))) for n in range(60)
+    ]
+    boxes = [
+        Bin("a", 30, 25, 22, cost=3),
+        Bin("b", 37, 33, 28, cost=5),
+        Bin("c", 45, 30, 30, cost=7),
+    ]
+    orders = [parts, parts[::2], parts[1::3], [*parts, Item("huge", 99, 99, 99)]]
+
+    choice = choose_bins(orders, boxes, 2, time_limit=4)
+    assert choice.incomplete == (3,)
+    first_effort, _ = calls[0]
+    last_effort, deadline = calls[-1]  # the incomplete order, when the time is over
+    assert deadline is not None
+    assert last_effort == first_effort < max(effort for effort, _ in calls)
 
 
 def test_a_time_limit_gives_a_valid_choice():

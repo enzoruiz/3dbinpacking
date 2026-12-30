@@ -424,8 +424,14 @@ class _Search:
                 )
                 continue
             if id(order) not in incomplete:
+                # With a time limit, self.effort can be large, and the time is over.
                 incomplete[id(order)] = pack_unchecked(
-                    order.items, bins, Goal.FEWEST_BINS, self.rules, effort=self.effort
+                    order.items,
+                    bins,
+                    Goal.FEWEST_BINS,
+                    self.rules,
+                    effort=EFFORT,
+                    deadline=self.budget.deadline,
                 )
             yield replace(incomplete[id(order)], items=items)
 
