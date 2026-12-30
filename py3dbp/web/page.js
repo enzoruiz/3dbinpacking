@@ -30,6 +30,7 @@
   let room = [1, 1, 1]; // the size of the bin in the same unit
   let rows = []; // the buttons of the list, for the items and the extras
   let checks = []; // the boxes to hide something: [input, what it hides, its stop]
+  let floor = { center: null, part: null, axles: [] }; // the marks of the weight
   let swatches = []; // the squares of color: [element, an item with its color]
 
   function make(tag, text, className) {
@@ -47,6 +48,18 @@
     // It never says 100% if something is empty.
     const value = Math.min(100, Math.round(part * 1000) / 10);
     return (part < 1 ? Math.min(99.9, value) : value) + "%";
+  }
+
+  /** Write a number with a comma every three digits. */
+  function separate(text) {
+    const [whole, ...rest] = text.split(".");
+    return [whole.replace(/\B(?=(\d{3})+$)/g, ","), ...rest].join(".");
+  }
+
+  /** Write a number that is not exact. A large one has no decimals. */
+  function round(number) {
+    const isLarge = Math.abs(number) >= 100;
+    return separate(isLarge ? number.toFixed() : String(Number(number.toPrecision(3))));
   }
 
   // Colors: some that are easy to tell apart, and then any number of others.
@@ -187,6 +200,67 @@
     return true;
   }
 
+  /** Write where the weight is, and keep the places of its marks. */
+  function showWeight(unit) {
+    const { center, balance, axles = [] } = bin;
+    const size = bin.size.map(Number);
+    get("weight").hidden = center === undefined;
+    let text = "Center of gravity: none, because nothing has weight";
+    if (center) {
+      const describe = (axis, limits) => {
+        const part = center[axis] / size[axis];
+        const place = round(center[axis]) + " from the " + (axis ? "back" : "left");
+        if (!limits) return place + " (" + percent(part) + ")";
+        const [low, high] = limits.map(Number);
+        // The center is not exact, so it can be a very little out.
+        const isOut = part < low - 1e-9 || part > high + 1e-9;
+        const range = ", limits " + percent(low) + " to " + percent(high);
+        return place + " (" + percent(part) + range + (isOut ? ", out of them" : "") + ")";
+      };
+      text =
+        "Center of gravity: " + describe(0, balance?.[0]) + ", " + describe(2, balance?.[1]) +
+        ", " + round(center[1]) + " from the floor";
+    }
+    get("center").textContent = text;
+    const lines = axles.map(({ position, load, maxLoad }) => {
+      const over = load - Number(maxLoad);
+      const start = "Axle at " + separate(position);
+      const loads = ": " + round(load) + " of " + separate(maxLoad);
+      return {
+        place: Number(position) / unit,
+        isOver: over > 0,
+        name: start + (over > 0 ? ", over its limit" : ""),
+        text: start + loads + (over > 0 ? ", over its limit by " + round(over) : ""),
+      };
+    });
+    get("axles").replaceChildren(
+      ...lines.map((line) => make("li", line.text, line.isOver ? "over" : "")),
+    );
+    const notes = ["This is for when the bin is full."];
+    if (center && balance) notes.unshift("It has to be over the green part of the floor.");
+    if (center) notes.unshift("The ball is the center of gravity.");
+    get("weight-note").textContent = notes.join(" ");
+
+    const [x1, x2, z1, z2] = [0, 2].flatMap((axis, n) =>
+      (balance?.[n] ?? [0, 1]).map((part) => Number(part) * room[axis]),
+    );
+    for (const { label } of floor.axles) label.remove();
+    floor = {
+      center: center?.map((value) => value / unit),
+      part: balance && [x1, z1, x2, z2],
+      // Only the ones that are inside the bin.
+      axles: lines
+        .filter(({ place }) => place >= 0 && place <= room[2])
+        .map(({ place, name, isOver }) => {
+          const label = make("span", name, isOver ? "axle over" : "axle");
+          get("labels").append(label);
+          return { place, label };
+        }),
+    };
+    get("marks").toggleAttribute("hidden", !floor.center && !floor.part);
+    return center === undefined ? [] : [text, ...lines.map((line) => line.text)];
+  }
+
   function showBin(number) {
     current = number;
     bin = data.bins[number];
@@ -210,13 +284,15 @@
     const facts = [
       bin.size.join(TIMES),
       percent(bin.usage) + " full",
+      "used size " + bin.usedSize.join(TIMES),
       count(bin.items.length, "item", "items"),
       "weight " + bin.weight + limit,
     ];
     const already = bin.extras.filter(({ type }) => type === "fixed").length;
-    if (already) facts.splice(3, 0, already + " already there");
+    if (already) facts.splice(4, 0, already + " already there");
     if (bin.door) facts.push("door " + DOORS[bin.door]);
     get("bin-data").textContent = facts.join(" \u00b7 ");
+    facts.push(...showWeight(unit));
     get("view").setAttribute("aria-label", "3D view of " + bin.name + ": " + facts.join(", "));
     for (const [n, button] of get("bin-list").querySelectorAll("button").entries()) {
       button.setAttribute("aria-current", n === number);
@@ -705,6 +781,22 @@
     });
   }
 
+  const AXLE_OUT = 0.035; // how much the line of an axle goes out of the bin
+
+  /** Return the marks that are on the floor, under the items. */
+  function listFloor() {
+    const bars = floor.axles.map(({ place }) => ({
+      box: [-AXLE_OUT, -0.012, place - 0.004, room[0] + AXLE_OUT, 0, place + 0.004],
+      color: readColor("--text"),
+      alpha: 1,
+      mark: 0,
+    }));
+    if (!floor.part) return bars;
+    const [x1, z1, x2, z2] = floor.part;
+    const box = [x1, -0.001, z1, x2, -0.001, z2];
+    return [{ box, color: readColor("--good"), alpha: 0.2, mark: 0 }, ...bars];
+  }
+
   const DOOR_OVER = 0.4; // how strong the door is where it is in front of an item
 
   /** Return the four bars around the door. They are out of the bin, next to its edges. */
@@ -761,7 +853,7 @@
 
   function sendBoxes() {
     const [opaque, open] = [[], []];
-    for (const { box, color, alpha, mark } of listBoxes()) {
+    for (const { box, color, alpha, mark } of [...listFloor(), ...listBoxes()]) {
       addBox(alpha < 1 ? open : opaque, box, color, alpha, mark);
     }
     send(solid, opaque, 15);
@@ -775,8 +867,8 @@
     const [w, h, d] = room;
     const out = 0.002; // so that it is not in the same place as the sides of the items
     const under = -out;
-    const floor = [[0, 0], [w, 0], [w, d], [0, 0], [w, d], [0, d]];
-    const lines = floor.flatMap(([x, z]) => [x, under, z]);
+    const ground = [[0, 0], [w, 0], [w, d], [0, 0], [w, d], [0, d]];
+    const lines = ground.flatMap(([x, z]) => [x, under, z]);
     for (let axis = 0; axis < 3; axis++) {
       const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
       for (const [i, j] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
@@ -1035,11 +1127,11 @@
     nearness.fill(0);
     const [w, h, d] = room;
     const out = 0.002;
-    const floor = toByte(readColor("--floor"));
+    const floorColor = toByte(readColor("--floor"));
     const ground = [[0, 0], [w, 0], [w, d], [0, d]].map(([x, z]) => project(x, -out, z));
-    paintSide(ground, floor, 1, floor, 0);
+    paintSide(ground, floorColor, 1, floorColor, 0);
 
-    const list = listBoxes();
+    const list = [...listFloor(), ...listBoxes()];
     list.filter(({ alpha }) => alpha === 1).forEach((one) => paintBox(one));
     const frameColor = toByte(readColor("--frame"));
     for (let axis = 0; axis < 3; axis++) {
@@ -1083,13 +1175,17 @@
     const x = back[0] >= -1e-9 ? w : 0;
     const z = back[2] >= -1e-9 ? d : 0;
     const y = camera.tilt > 1.1 ? h : 0; // from above, the floor can be covered
+    // The depth goes in the middle, or where no axle seems to point at it.
+    const isFree = (part) =>
+      camera.tilt > 1.1 || floor.axles.every(({ place }) => Math.abs(place / d - part) > 0.24);
+    const along = d * ([0.5, 0.25, 0.75].find(isFree) ?? 0.5);
     // The height goes on the vertical edge that is most to the left.
     const edges = [[0, 0], [w, 0], [0, d], [w, d]];
     edges.sort((a, b) => a[0] * right[0] + a[1] * right[2] - b[0] * right[0] - b[1] * right[2]);
     const places = [
       [[w / 2, y, z], "width " + bin.size[0], Math.abs(right[0]) > 0.15],
       [[edges[0][0], h / 2, edges[0][1]], "height " + bin.size[1], camera.tilt < 1.4],
-      [[x, y, d / 2], "depth " + bin.size[2], Math.abs(right[2]) > 0.15 || camera.tilt > 0.5],
+      [[x, y, along], "depth " + bin.size[2], Math.abs(right[2]) > 0.15 || camera.tilt > 0.5],
       [[0, 0, 0], "0", step === 0],
     ];
     const middle = toScreen(matrix, [w / 2, h / 2, d / 2]);
@@ -1109,21 +1205,73 @@
       label.style.transform =
         "translate(" + atX.toFixed(1) + "px," + atY.toFixed(1) + "px) translate(-50%,-50%)";
     });
-    placeDoorLabel(matrix);
+    const taken = [...labels, get("views"), get("zoom")];
+    for (const { place, label } of floor.axles) {
+      // At the end of its line that is in front, or else at the other one.
+      const [one, other] = (x ? [1, 0] : [0, 1]).map((end) =>
+        toScreen(matrix, [end ? w + AXLE_OUT : -AXLE_OUT, 0, place]),
+      );
+      const [toX, toY] = [one[0] - other[0], one[1] - other[1]];
+      const long = Math.hypot(toX, toY);
+      // First as if the line went on. From the side, it is only a point.
+      const way = long > 1 ? [toX / long, toY / long] : [0, 1];
+      const starts = [[...one, way], [...other, way.map((value) => -value)]];
+      placeWord(matrix, label, starts, taken, [8, 34, 60]);
+      taken.push(label);
+    }
+    doorLabel.hidden = !bin.door;
+    if (bin.door) placeDoorLabel(matrix, taken);
+    placeMarks(matrix);
+  }
+
+  /** Draw the center of gravity over the items, small, and the edge of its part. */
+  function placeMarks(matrix) {
+    const isInFront = ([x, y, z]) =>
+      matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15] > 0.02;
+    const show = (id, places) => {
+      const isShown = Boolean(places) && places.every(isInFront);
+      get(id).toggleAttribute("hidden", !isShown);
+      return isShown && places.map((place) => toScreen(matrix, place));
+    };
+    const [x1, z1, x2, z2] = floor.part ?? [];
+    const edge = show("allowed", floor.part && [[x1, 0, z1], [x2, 0, z1], [x2, 0, z2], [x1, 0, z2]]);
+    for (const line of get("allowed").children) if (edge) line.setAttribute("points", edge.join(" "));
+    const { center } = floor;
+    const ends = show("center-mark", center && [center, [center[0], 0, center[2]]]);
+    if (!ends) return;
+    const [ball, foot] = ends;
+    get("ball").setAttribute("transform", "translate(" + ball + ")");
+    get("foot").setAttribute("transform", "translate(" + foot + ")");
+    for (const line of get("center-mark").querySelectorAll("line")) {
+      const places = { x1: ball[0], y1: ball[1], x2: foot[0], y2: foot[1] };
+      for (const [name, value] of Object.entries(places)) line.setAttribute(name, value);
+    }
   }
 
   const doorLabel = make("span", "Door", "door");
   get("labels").append(doorLabel);
 
-  /** Put the word next to the door, where it covers nothing. */
-  function placeDoorLabel(matrix) {
-    doorLabel.hidden = !bin.door;
-    if (!bin.door) return;
+  /** Put the word next to the door. */
+  function placeDoorLabel(matrix, taken) {
+    const [w, h, d] = room;
+    const at = (x, y, z) => toScreen(matrix, [x * w, y * h, z * d]);
+    // Along the edges of the door, first above: how far across, and how high.
+    const starts = [
+      [0.5, 1], [0.25, 1], [0.75, 1], [0, 1], [1, 1], [0, 0.75], [1, 0.75],
+      [0, 0.25], [1, 0.25], [0, 0], [1, 0], [0.25, 0], [0.75, 0], [0.5, 0],
+    ].map(([across, up]) =>
+      bin.door === "front" ? at(across, up, 1) : at(bin.door === "left" ? 0 : 1, up, across),
+    );
+    placeWord(matrix, doorLabel, starts, taken, [16]);
+  }
+
+  /** Put a word next to one of some points, the first where it covers nothing. */
+  function placeWord(matrix, label, starts, others, gaps) {
     const [w, h, d] = room;
     const middle = toScreen(matrix, [w / 2, h / 2, d / 2]);
-    const [halfWide, halfHigh] = [doorLabel.offsetWidth / 2, doorLabel.offsetHeight / 2];
+    const [halfWide, halfHigh] = [label.offsetWidth / 2, label.offsetHeight / 2];
     const area = stage.getBoundingClientRect();
-    const taken = [...labels, get("views"), get("zoom")]
+    const taken = others
       .filter((element) => !element.hidden)
       .map((element) => element.getBoundingClientRect());
     const at = (x, y, z) => toScreen(matrix, [x * w, y * h, z * d]);
@@ -1160,23 +1308,22 @@
       }
       return covered;
     };
-    // Along the edges of the door, first above: how far across, and how high. From each
-    // place it goes away from the bin, or else only to one side, up or down.
-    const places = [
-      [0.5, 1], [0.25, 1], [0.75, 1], [0, 1], [1, 1], [0, 0.75], [1, 0.75],
-      [0, 0.25], [1, 0.25], [0, 0], [1, 0], [0.25, 0], [0.75, 0], [0.5, 0],
-    ].flatMap(([across, up]) => {
-      const [left, top] =
-        bin.door === "front" ? at(across, up, 1) : at(bin.door === "left" ? 0 : 1, up, across);
+    // From each point it goes its own way, if it has one, or away from the bin, or else
+    // only to one side, up or down.
+    const places = starts.flatMap(([left, top, way]) => {
       const [toX, toY] = [left - middle[0], top - middle[1]];
       const far = Math.hypot(toX, toY) || 1;
-      return [[toX / far, toY / far], [Math.sign(toX), 0], [0, Math.sign(toY)]].map(([x, y]) => {
-        const space = 16 + Math.abs(x) * halfWide + Math.abs(y) * halfHigh;
-        return [
-          keep(left + x * space, halfWide, stage.clientWidth),
-          keep(top + y * space, halfHigh, stage.clientHeight),
-        ];
-      });
+      const ways = [[toX / far, toY / far], [Math.sign(toX), 0], [0, Math.sign(toY)]];
+      if (way) ways.unshift(way);
+      return gaps.flatMap((gap) =>
+        ways.map(([x, y]) => {
+          const space = gap + Math.abs(x) * halfWide + Math.abs(y) * halfHigh;
+          return [
+            keep(left + x * space, halfWide, stage.clientWidth),
+            keep(top + y * space, halfHigh, stage.clientHeight),
+          ];
+        }),
+      );
     });
     let best = places[0];
     let least = Infinity;
@@ -1185,7 +1332,7 @@
       if (covered < least) [best, least] = [place, covered];
       if (!covered) break;
     }
-    doorLabel.style.transform =
+    label.style.transform =
       "translate(" + best[0].toFixed(1) + "px," + best[1].toFixed(1) + "px) translate(-50%,-50%)";
   }
 

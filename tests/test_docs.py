@@ -76,5 +76,5 @@ def test_the_readme_and_the_changelog_have_the_version():
 def test_the_pictures_of_the_readme_exist():
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     names = re.findall(r"!\[[^]]+\]\(\S+/master/(docs/[^)]+)\)", text)
-    assert len(names) == 6
+    assert len(names) == 7
     assert all((ROOT / name).exists() for name in names)

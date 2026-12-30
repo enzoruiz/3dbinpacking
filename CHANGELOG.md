@@ -8,6 +8,7 @@ A short summary of what each version brings. Newest first.
 - **New:** give the two axles of a truck with `Bin(..., axles=[Axle(position, max_load, empty_load=0), ...])`, and none goes over its limit, also after each stop. `axle_loads` says what each one holds (#96).
 - **New:** when an order needs several boxes, `pack(..., even_weight=True)` makes their weights alike, with the same boxes and the same cost (#97).
 - **New:** know how much of the bin the load takes with `used_size` (#98).
+- **New:** `to_html()` shows the used size of each bin. With `balance` or `axles` it also shows the center of gravity, where it can be, and the load of each axle with its limit. `plot()` draws the center too (#99).
 - **New:** `Reason.BALANCE`, for an item that has room but would put the weight in a bad place (#95, #96).
 
 ## 2.2.0 (2026-12-30)

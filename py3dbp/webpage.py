@@ -105,9 +105,11 @@ def _describe_bin(packed: "PackedBin", kinds: dict[Kind, int]) -> dict[str, Any]
         "name": bin.name,
         **({} if bin.door is None else {"door": bin.door.value}),
         "size": _write_all(bin.size),
+        "usedSize": _write_all(packed.used_size),
         "weight": _write(packed.total_weight),
         "maxWeight": None if bin.max_weight is None else _write(bin.max_weight),
         "usage": packed.volume_usage,
+        **_describe_weight(packed),
         "items": [
             [
                 kinds[_get_kind(placement.item)],
@@ -124,6 +126,32 @@ def _describe_bin(packed: "PackedBin", kinds: dict[Kind, int]) -> dict[str, Any]
             *map(_describe_zone, bin.blocked),
         ],
     }
+
+
+def _describe_weight(packed: "PackedBin") -> dict[str, Any]:
+    """Return where the weight is, only for a bin with balance or axles."""
+    balance, axles = packed.bin.balance, packed.bin.axles
+    data: dict[str, Any] = {}
+    if has_center(packed):
+        data["center"] = packed.center_of_gravity
+    if balance is not None:
+        sides = balance.width, balance.depth
+        data["balance"] = [None if side is None else _write_all(side) for side in sides]
+    if axles:
+        data["axles"] = [
+            {
+                "position": _write(axle.position),
+                "load": load,
+                "maxLoad": _write(axle.max_load),
+            }
+            for axle, load in zip(axles, packed.axle_loads, strict=True)
+        ]
+    return data
+
+
+def has_center(packed: "PackedBin") -> bool:
+    """Tell if the center of gravity is shown: only when the bin has limits for it."""
+    return packed.bin.balance is not None or bool(packed.bin.axles)
 
 
 def get_stops(packed: "PackedBin") -> list[int | None]:

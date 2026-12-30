@@ -312,6 +312,10 @@ print([round(load) for load in packed.axle_loads])
 [5546, 7354]
 ```
 
+`to_html()` shows the load of each axle, the center of gravity and where it can be, and `plot()` draws the center too:
+
+![A truck with its door, the line of an axle, and the center of gravity over the items](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/axles.png)
+
 - `position` is how far the axle is from the back wall of the bin (`z = 0`). With `Door.FRONT` that wall is the one behind the driver, so the front axle has a position under 0.
 - `empty_load` is what the axle holds when the truck is empty, and `max_load` is its limit with everything. `axle_loads` counts both.
 - A group of axles is one axle, at its middle. In a trailer, the first "axle" is the kingpin, where it rests on the tractor.
