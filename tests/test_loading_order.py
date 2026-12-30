@@ -630,3 +630,68 @@ def test_it_agrees_with_brute_force(start):
     assert min(found["fixed"], found["shelves"]) >= 10
     assert found["zones"] >= 1
     assert found["harder"] >= 1
+
+
+def compare_with_groups(seed, time_limit=None):
+    """Check a case with items that go together or apart. Return what was found."""
+    items, bins, goal, support = make_case(seed)
+    rng = random.Random(seed)
+    items = [replace_values(i, group=rng.choice(("a", "a", "b", None))) for i in items]
+    rules = rng.choice(
+        (
+            {"together": ["a"]},
+            {"apart": [("a", "b")]},
+            {"together": ["a"], "apart": [("a", "b"), ("b", "b")]},
+        )
+    )
+    costs = solve(items, bins, goal, support, **rules)
+    best = max(costs), costs[max(costs)]
+
+    result = pack(
+        items,
+        bins,
+        goal=goal,
+        min_support=float(support),
+        time_limit=time_limit,
+        **rules,
+    )
+    assert result.check() == [], seed
+    got = result.placed_volume, result.cost
+    assert got[0] <= best[0] <= result.volume_bound, seed
+    lowest = min(cost for volume, cost in costs.items() if volume >= got[0])
+    assert result.cost_bound <= lowest <= got[1], seed
+    if result.is_optimal:
+        assert got == best, seed
+    for packed in result.bins:
+        if packed.bin.door is not None:
+            unload(packed)
+    stops = {item.stop for item in items if item.group == "a"}
+    return Counter(
+        cases=1,
+        best=got == best,
+        proved=result.is_optimal,
+        several_stops="together" in rules and len(stops) > 1,
+    )
+
+
+@pytest.mark.parametrize("time_limit", [None, 0.02])
+def test_groups_agree_with_brute_force(time_limit):
+    found = Counter()
+    for seed in range(200):
+        found += compare_with_groups(seed, time_limit)
+    assert found["best"] >= 190
+    assert found["several_stops"] >= 20
+
+
+def test_a_long_search_keeps_the_order_to_load():
+    rng = random.Random(1)
+    items = [
+        cube(f"box-{n}", rng.randint(1, 3), rng.randint(3, 9), weight=1)
+        for n in range(40)
+    ]
+    truck = Bin("truck", 20, 20, 30, door=Door.FRONT)
+    first = pack(items, [truck], min_support=0.5)
+    result = pack(items, [truck], min_support=0.5, time_limit=1)
+    assert result.unplaced and result.check() == []
+    assert result.placed_volume >= first.placed_volume
+    unload(result.bins[0])

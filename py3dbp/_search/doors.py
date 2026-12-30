@@ -7,8 +7,8 @@ are true:
 
 - What goes before a box is never of an earlier stop.
 - Among the boxes of the same stop there is no circle, where each one goes before the
-  next one and the last before the first. With two stops or more there is none, because
-  the stop can only go down.
+  next one and the last before the first. A circle cannot mix two stops, because the
+  stop can only go down.
 
 Everything here looks at the container as if the door was in front. So the axes of a
 turned region are the side, the height and how near the door it is.
@@ -39,6 +39,7 @@ def get_shadow(door: Door, region: Space, size: tuple[int, int, int]) -> Space:
     """Return a region and all the room behind it, up to the wall opposite the door.
 
     A new box can go in and out if and only if it is not in the shadow of a fixed one.
+    reasons.py has the same for the bins of the caller.
     """
     x1, y1, z1, x2, y2, z2 = region
     if door is Door.FRONT:

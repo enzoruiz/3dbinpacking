@@ -339,7 +339,8 @@ class _Search:
             if not has_rules:
                 if loaded := self._make_loadable(container, option):
                     return tuple(loaded)
-            # Without a door only this. With it, some gaps can also close the ways.
+            # The physical rules need this. The order to load is tried without it, and
+            # then with it: to fall can open some ways, and close others.
             self.budget.spend((len(container.taken) + len(placed)) ** 2)
             loaded = self._make_loadable(container, _drop(option, container.taken))
             if loaded and follows_rules(self.problem, loaded, container):

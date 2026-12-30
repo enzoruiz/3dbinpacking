@@ -102,7 +102,10 @@ def _get_rooms(bin: Bin) -> list[_Room]:
 
 
 def _find_closed(bin: Bin) -> Iterator[Space]:
-    """Return the room behind each fixed item, as it is seen from the door."""
+    """Return the room behind each fixed item, as it is seen from the door.
+
+    It has to agree with get_shadow(), which does it in the units of the search.
+    """
     if bin.door is None:
         return
     for placement in bin.fixed:

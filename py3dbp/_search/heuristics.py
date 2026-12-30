@@ -72,10 +72,12 @@ class Rule:
 ORDERS = tuple(order for order in Order if order is not Order.DOOR)
 
 # What it costs to look if a placed block closes the way of a new one, or the opposite.
+# The unit is what it costs to look at one place.
 WAY_COST = 0.15
 
 SCALE = 1024  # whole numbers instead of fractions of one: they never overflow
 
+# The first ones are also used with a door: see _get_rules().
 RULES = (
     Rule(),
     Rule(first=First.VOLUME, order=Order.LOW_DEEP, fit=Fit.GAPS),
@@ -94,7 +96,7 @@ RULES = (
     Rule(first=First.LONGEST_SIDE, order=Order.LOW_DEEP, fit=Fit.GAPS),
 )
 
-# These go first when there is a door.
+# With a door. See _get_rules() for when they go first.
 DOOR_RULES = (
     Rule(Order.DOOR, by_stop=True),
     Rule(first=First.VOLUME, order=Order.DOOR, fit=Fit.GAPS, by_stop=True),
