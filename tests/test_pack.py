@@ -149,7 +149,7 @@ def test_min_support_keeps_items_from_floating():
 
 
 def test_a_wrong_result_is_never_returned(monkeypatch):
-    def solve_badly(problem, time_limit):
+    def solve_badly(*_):
         both = tuple(Placed(0, 0, 0, 0, 1, 1, 1) for _ in range(2))
         return (Load(0, both),), Bounds(volume=2, cost=1)
 

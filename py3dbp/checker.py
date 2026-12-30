@@ -12,7 +12,7 @@ from fractions import Fraction
 from math import lcm
 
 from .models import Bin, Goal, Placement, Space
-from .result import PackedBin, PackingResult
+from .result import BinChoice, PackedBin, PackingResult
 
 # In whole numbers: the lowest corner, then the opposite one.
 Region = tuple[int, int, int, int, int, int]
@@ -73,6 +73,42 @@ def find_bin_problems(
 
     bin = packed_bin.bin
     return _find_problems(bin, packed_bin.placements, Fraction(str(min_support)))
+
+
+def find_choice_problems(choice: BinChoice) -> list[str]:
+    """Return the readable problems of a choice of sizes, or an empty list."""
+    problems = []
+    if len(choice.bins) > choice.sizes:
+        problems.append(f"{choice.sizes} sizes asked for, but {len(choice.bins)} given")
+    for bin, times in Counter(choice.bins).items():
+        if times > 1:
+            problems.append(f"bin {bin.name}: it is {times} times in the choice")
+        if bin not in choice.candidates:
+            problems.append(f"bin {bin.name}: it is not one of the candidates")
+
+    chosen = set(choice.bins)
+    used = set()
+    if len(choice.results) != len(choice.orders):
+        problems.append(
+            f"{len(choice.orders)} orders given, but {len(choice.results)} results"
+        )
+    for n, (order, result) in enumerate(
+        zip(choice.orders, choice.results, strict=False)
+    ):
+        found = find_problems(result)
+        if Counter(order) != Counter(result.items):
+            found.append("its result is for other items")
+        for bin in dict.fromkeys(packed.bin for packed in result.bins):
+            if bin not in chosen:
+                found.append(f"bin {bin.name}: it was not chosen")
+        if not result.unplaced:
+            used |= {packed.bin for packed in result.bins}
+        problems += [f"order {n}: {problem}" for problem in found]
+
+    for bin in choice.bins:
+        if bin not in used:
+            problems.append(f"bin {bin.name}: no complete order needs it")
+    return problems
 
 
 def find_empty_bin_problems(bin: Bin) -> list[str]:

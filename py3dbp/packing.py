@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from decimal import Decimal
 from fractions import Fraction
+from typing import NamedTuple
 
 from ._numbers import Number, from_fraction, not_negative, positive
 from ._search.problem import Placed, Plan, Problem, make_problem
@@ -51,21 +52,63 @@ def pack(
                 raise TypeError(f"expected {kind.__name__} objects, got {thing!r}")
 
     goal = Goal(goal)
-    support = not_negative("pack()", "min_support", min_support)
+    rules = read_rules("pack()", bins, min_support, apart, together)
+    time_limit = read_time_limit("pack()", time_limit)
+
+    result = pack_unchecked(items, bins, goal, rules, time_limit)
+    if problems := result.check():
+        raise PackingError("; ".join(problems))
+
+    return result
+
+
+class Rules(NamedTuple):
+    """The options that are the same for all the bins."""
+
+    min_support: Decimal
+    apart: tuple[tuple[str, str], ...]
+    together: tuple[str, ...]
+
+
+def read_rules(
+    owner: str,
+    bins: tuple[Bin, ...],
+    min_support: Number,
+    apart: Iterable[tuple[str, str]],
+    together: Iterable[str],
+) -> Rules:
+    support = not_negative(owner, "min_support", min_support)
     if support > 1:
-        raise ValueError(f"pack(): min_support cannot be over 1, got {min_support!r}")
-    if time_limit is not None:
-        time_limit = float(positive("pack()", "time_limit", time_limit))
+        raise ValueError(f"{owner}: min_support cannot be over 1, got {min_support!r}")
 
-    pairs = _read_pairs(apart)
-    groups = read_texts("pack()", "together", together)
-    _check_groups(bins, pairs, groups)
+    pairs = _read_pairs(owner, apart)
+    groups = read_texts(owner, "together", together)
+    _check_groups(owner, bins, pairs, groups)
+    return Rules(support, pairs, groups)
 
+
+def read_time_limit(owner: str, time_limit: float | None) -> float | None:
+    if time_limit is None:
+        return None
+    return float(positive(owner, "time_limit", time_limit))
+
+
+def pack_unchecked(
+    items: tuple[Item, ...],
+    bins: tuple[Bin, ...],
+    goal: Goal,
+    rules: Rules,
+    time_limit: float | None = None,
+    effort: float = 1,
+    deadline: float | None = None,
+) -> PackingResult:
+    """Do the work of pack() without the last check. See solve() for the effort."""
+    support, pairs, groups = rules
     problem = make_problem(items, bins, goal, Fraction(support), pairs, groups)
-    plan, bounds = solve(problem, time_limit)
+    plan, bounds = solve(problem, time_limit, effort, deadline)
 
     packed, unplaced = _read_plan(problem, plan, items, bins)
-    result = PackingResult(
+    return PackingResult(
         items=items,
         given_bins=bins,
         bins=packed,
@@ -77,36 +120,37 @@ def pack(
         apart=pairs,
         together=groups,
     )
-    if problems := result.check():
-        raise PackingError("; ".join(problems))
-
-    return result
 
 
-def _read_pairs(apart: Iterable[Iterable[str]]) -> tuple[tuple[str, str], ...]:
+def _read_pairs(
+    owner: str, apart: Iterable[Iterable[str]]
+) -> tuple[tuple[str, str], ...]:
     pairs = []
     for pair in apart:
-        groups = read_texts("pack()", "apart", pair)
+        groups = read_texts(owner, "apart", pair)
         if len(groups) != 2:
             raise ValueError(
-                f"pack(): each pair of apart needs two groups, got {pair!r}"
+                f"{owner}: each pair of apart needs two groups, got {pair!r}"
             )
         pairs.append((groups[0], groups[1]))
     return tuple(pairs)
 
 
 def _check_groups(
-    bins: tuple[Bin, ...], apart: tuple[tuple[str, str], ...], together: tuple[str, ...]
+    owner: str,
+    bins: tuple[Bin, ...],
+    apart: tuple[tuple[str, str], ...],
+    together: tuple[str, ...],
 ) -> None:
     for group in together:
         if (group, group) in apart:
             raise ValueError(
-                f"pack(): the group {group!r} cannot be together and apart from itself"
+                f"{owner}: the group {group!r} cannot be together and apart from itself"
             )
         fixed = sum(any(p.item.group == group for p in bin.fixed) for bin in bins)
         if fixed > 1:
             raise ValueError(
-                f"pack(): the group {group!r} is fixed in {fixed} bins, "
+                f"{owner}: the group {group!r} is fixed in {fixed} bins, "
                 "so it cannot be together"
             )
 

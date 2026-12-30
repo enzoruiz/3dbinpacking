@@ -9,6 +9,7 @@ You have some items and some boxes. py3dbp tells you which boxes to use and wher
 ![A box that is filled step by step, and then turns](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/step-by-step.gif)
 
 - **Fewer or cheaper boxes.** It looks for the packing that costs you less.
+- **The right boxes to buy.** Give it your past orders, and it tells you which sizes to have.
 - **Real rules.** Weight limits, fragile items, items that stay upright, nothing in the air, and items that go together or apart.
 - **Real bins.** Shelves, room to walk, and what is already inside.
 - **Results you can trust.** Each one is checked before you get it, and you know if it is proved to be the best.
@@ -240,6 +241,84 @@ print([packed.bin.name for packed in result.bins], result.cost)
 
 Each box in the list can be used once, so `[cheap] * 9` means that you have nine.
 
+### Know which boxes to buy
+
+You can buy many sizes of box, but you want to have only a few. Give `choose_bins()` your past orders, the boxes that you could buy, and how many sizes you want at most:
+
+```python
+from py3dbp import choose_bins
+
+past_orders = [[mug]] * 6 + [[book] * 2] * 5 + [[shoes]] * 4 + [[shoes, mug, book]] * 2
+supplier = [
+    Bin("Cube", 15, 15, 15, cost=2),
+    Bin("Flat", 30, 10, 20, cost=3),
+    Bin("Long", 35, 15, 25, cost=4),
+    Bin("Tall", 35, 30, 25, cost=6),
+]
+
+choice = choose_bins(past_orders, supplier, sizes=2)
+print("Total cost:", choice.cost)
+for box, times in choice.uses.items():
+    print(f"{box.name}: {times} used")
+```
+
+```text
+Total cost: 64
+Cube: 6 used
+Long: 13 used
+```
+
+**The `cost` has to be the real price of each box.** If the price of sending it depends on the size, add it too. With the same cost for all of them, the largest box always looks like the best one.
+
+Give each order as many times as you sent it. There are as many boxes of each chosen size as needed, and an order can use several.
+
+Is it worth having one more size? Compare:
+
+```python
+for sizes in (1, 2, 3):
+    option = choose_bins(past_orders, supplier, sizes)
+    print(sizes, [box.name for box in option.bins], option.cost)
+```
+
+```text
+1 ['Long'] 76
+2 ['Cube', 'Long'] 64
+3 ['Cube', 'Flat', 'Long'] 59
+```
+
+To know what the boxes that you have today cost, give only those, and let it use all of them:
+
+```python
+today = [supplier[0], supplier[3]]
+print(choose_bins(past_orders, today, sizes=len(today)).cost)
+```
+
+```text
+78
+```
+
+If your boxes are made to measure, create the sizes with a loop. Put your own price in `cost`:
+
+```python
+made_to_measure = [
+    Bin(f"{width}x{height}x25", width, height, 25, cost=1 + width * height / 200)
+    for width in (15, 25, 35)
+    for height in (10, 15, 20)
+]
+print([box.name for box in choose_bins(past_orders, made_to_measure, sizes=2).bins])
+```
+
+```text
+['15x20x25', '35x15x25']
+```
+
+- `choice.results` has the packing of each order, the same as `pack()` gives.
+- `choice.incomplete` has the positions of the orders that do not fit in the chosen boxes. Their cost is not in `choice.cost`, so look at it before you compare two costs.
+- `choice.is_optimal` is `True` if it is proved that no other choice is better: none completes more orders, or as many for less.
+- `min_support`, `apart`, `together` and `time_limit` work as in `pack()`.
+
+With 200 orders and 20 boxes to choose from, it takes about 10 seconds.
+
 ### Fill one box as much as possible
 
 ```python
@@ -309,6 +388,19 @@ text = json.dumps(result.to_dict())
 | `result.is_optimal` | `True` if it is proved that nothing is better |
 
 Each of the `placements` has the `item`, its `position`, its `size` after turning it (width, height and depth), and its `rotation`.
+
+`choose_bins()` gives you a `BinChoice`:
+
+| | |
+| --- | --- |
+| `choice.bins` | The chosen sizes |
+| `choice.cost` | What the complete orders cost with them |
+| `choice.uses` | How many boxes of each size the complete orders need |
+| `choice.results` | One result for each order, in the same order, as in the table above |
+| `choice.incomplete` | The positions of the orders with some item without a place. The first order is 0 |
+| `choice.is_optimal` | `True` if it is proved that no other choice is better |
+
+Both have `check()` and `to_dict()`.
 
 The numbers are `Decimal`, because nothing is rounded: `0.1` is exactly one tenth. Use `float()` to mix them with floats.
 

@@ -2,6 +2,10 @@
 
 A short summary of what each version brings. Newest first.
 
+## Unreleased
+
+- **New:** know which boxes to buy with `choose_bins(orders, bins, sizes)`. Give it your past orders and the boxes that you could buy, and it finds the few sizes that cost you less (#86).
+
 ## 2.1.0 (2026-12-29)
 
 Describe the real bin and the real rules: what is already inside, shelves, and what goes together. Code for 2.0 works as it is, with the same results.
