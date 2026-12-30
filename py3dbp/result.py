@@ -46,6 +46,25 @@ class PackedBin:
     def total_weight(self) -> Decimal:
         return add(*(placement.item.weight for placement in self._everything))
 
+    @property
+    def center_of_gravity(self) -> tuple[float, float, float] | None:
+        """The mean of the centers of the items, by their weight.
+
+        Each item has its weight in its middle. It is None when nothing has weight.
+        """
+        total = Fraction(self.total_weight)
+        if not total:
+            return None
+
+        def find_center(axis: int) -> float:
+            moment = Fraction(0)
+            for p in self._everything:
+                center = Fraction(p.position[axis]) + Fraction(p.size[axis]) / 2
+                moment += center * Fraction(p.item.weight)
+            return float(moment / total)
+
+        return find_center(0), find_center(1), find_center(2)
+
     def empty_spaces(self) -> tuple[Space, ...]:
         """Return the largest empty spaces, the biggest first.
 
@@ -108,11 +127,13 @@ class PackedBin:
 
     def to_dict(self) -> dict[str, Any]:
         """Describe the bin and its items with values that json accepts."""
+        center = self.center_of_gravity
         return {
             **_describe_bin(self.bin),
             "used_volume": float(self.used_volume),
             "volume_usage": self.volume_usage,
             "total_weight": float(self.total_weight),
+            "center_of_gravity": None if center is None else list(center),
             "fixed": [placement.to_dict() for placement in self.bin.fixed],
             "shelves": [shelf.to_dict() for shelf in self.bin.shelves],
             "blocked": [zone.to_dict() for zone in self.bin.blocked],
@@ -275,4 +296,5 @@ def _describe_bin(bin: Bin) -> dict[str, Any]:
         "max_weight": None if limit is None else float(limit),
         "cost": float(bin.cost),
         "door": None if bin.door is None else bin.door.value,
+        "balance": None if bin.balance is None else bin.balance.to_dict(),
     }

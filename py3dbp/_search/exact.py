@@ -4,25 +4,27 @@ It goes through the sets of boxes from the most volume to the least, and for eac
 through the sets of containers from the cheapest. The first plan that it finds is the
 best one, if everything before it was impossible for sure.
 
-Impossible always means without physical rules and without looking for an order to load,
-and then it is also impossible with them. When there is a packing but it breaks the
-rules, another one could follow them, so nothing is known about that combination and
-nothing after it counts as proved.
+Impossible always means without physical rules, without looking for an order to load and
+without limits on where the weight is, and then it is also impossible with them. When
+there is a packing but it breaks the rules, another one could follow them, so nothing is
+known about that combination and nothing after it counts as proved.
 """
 
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
-from fractions import Fraction
 from heapq import heappop, heappush
 from itertools import islice
 
 from .._spaces import Space
 from ..models import Door
+from .balance import settle
 from .bounds import Bounds, get_capacities, get_lowest_cost, get_rooms
 from .budget import Budget, BudgetExhausted
 from .doors import share_stops, turn
 from .feasibility import Spot, find_packings
 from .problem import Box, Container, Load, Placed, Plan, Problem, Size, accepts
+from .rules import follows_rules as follows_rules
+from .rules import get_shared_base
 
 # With more boxes the number of ways to share them out is so large that the search only
 # ends when the bounds are enough, and those are already known.
@@ -78,13 +80,15 @@ class _Search:
         self.kept = 0  # see MOST_KEPT
 
         # Each group of boxes is looked at once for all the containers that are the same
-        # inside, by the number of the first one. The door counts for the rules.
+        # inside, by the number of the first one. The door and the limits count for the
+        # rules.
         insides = [
-            (c.size, c.fixed, c.levels, c.taken, c.door) for c in problem.containers
+            (c.size, c.fixed, c.levels, c.taken, c.door, c.room, c.limits)
+            for c in problem.containers
         ]
         self.places = [insides.index(inside) for inside in insides]
         self.packable: dict[tuple[int, tuple[tuple[Size, ...], ...]], bool] = {}
-        self.packings: dict[tuple[int, Content], tuple[Placed, ...] | None] = {}
+        self.packings: dict[tuple[int, Content], Load | None] = {}
         for load in plan:
             self._remember(load)
 
@@ -105,7 +109,7 @@ class _Search:
         content = tuple(p.box for p in placed)
         place, boxes = self._get_key(load.container, content)
         self.packable[place, boxes] = True
-        self.packings[place, content] = tuple(placed)
+        self.packings[place, content] = load._replace(placed=tuple(placed))
 
     # Volume
 
@@ -284,22 +288,23 @@ class _Search:
             self._keep(len(boxes) + 10)
             self.packable[key] = spots is not None
             if spots is not None:
-                placed = self._follow_rules(place, content, spots)
-                if placed is not None:
-                    self._keep_packing(place, content, placed)
+                load = self._follow_rules(place, content, spots)
+                if load is not None:
+                    self._keep_packing(place, content, load)
         return self.packable[key]
 
-    def get_packing(self, kind: int, content: Content) -> tuple[Placed, ...] | None:
+    def get_packing(self, kind: int, content: Content) -> Load | None:
         """Return the boxes in a container, following the rules, or None if unknown."""
         place, boxes = self._get_key(kind, content)
         if (place, content) not in self.packings:
-            placed = None
+            load = None
             for spots in islice(self._find_packings(place, boxes), MOST_ATTEMPTS):
-                placed = self._follow_rules(place, content, spots)
-                if placed is not None:
+                load = self._follow_rules(place, content, spots)
+                if load is not None:
                     break
-            self._keep_packing(place, content, placed)
-        return self.packings[place, content]
+            self._keep_packing(place, content, load)
+        load = self.packings[place, content]
+        return None if load is None else load._replace(container=kind)
 
     def _find_packings(
         self, place: int, boxes: Sequence[tuple[Size, ...]]
@@ -307,11 +312,9 @@ class _Search:
         container = self.problem.containers[place]
         return find_packings(boxes, container.size, self.budget, container.taken)
 
-    def _keep_packing(
-        self, place: int, content: Content, placed: tuple[Placed, ...] | None
-    ) -> None:
+    def _keep_packing(self, place: int, content: Content, load: Load | None) -> None:
         self._keep(9 * len(content) + 10)  # a placed box has 8 numbers
-        self.packings[place, content] = placed
+        self.packings[place, content] = load
 
     def _get_key(
         self, kind: int, content: Content
@@ -324,8 +327,8 @@ class _Search:
 
     def _follow_rules(
         self, place: int, content: Content, spots: Sequence[Spot]
-    ) -> tuple[Placed, ...] | None:
-        """Return a packing as placed boxes, or None if it breaks the rules."""
+    ) -> Load | None:
+        """Return a packing as a load of a container, or None if it breaks the rules."""
         # The spots are in the order of the sizes, as in the key.
         by_sizes = sorted(content, key=lambda n: self.problem.boxes[n].sizes)
         placed = [Placed(n, *spot) for n, spot in zip(by_sizes, spots, strict=True)]
@@ -333,19 +336,30 @@ class _Search:
         has_limits = any(level.max_weight is not None for level in container.levels)
         has_rules = self.problem.has_physics or has_limits
         if not has_rules and container.door is None:
-            return tuple(placed)
+            return self._settle(place, placed)
 
         for option in _mirror(placed, container):
             if not has_rules:
-                if loaded := self._make_loadable(container, option):
-                    return tuple(loaded)
+                loaded = self._make_loadable(container, option)
+                if loaded and (load := self._settle(place, loaded)):
+                    return load
             # The physical rules need this. The order to load is tried without it, and
             # then with it: to fall can open some ways, and close others.
             self.budget.spend((len(container.taken) + len(placed)) ** 2)
             loaded = self._make_loadable(container, _drop(option, container.taken))
             if loaded and follows_rules(self.problem, loaded, container):
-                return tuple(loaded)
+                if load := self._settle(place, loaded):
+                    return load
         return None
+
+    def _settle(self, place: int, placed: list[Placed]) -> Load | None:
+        """Return a load that follows the limits on where its weight is."""
+        load = Load(place, tuple(placed))
+        container = self.problem.containers[place]
+        if not container.limits:
+            return load
+        moved = settle(self.problem, container, placed, self.budget.spend)
+        return None if moved is None else load._replace(moved=moved)
 
     def _make_loadable(
         self, container: Container, placed: list[Placed]
@@ -462,15 +476,12 @@ class _Sharing:
         plan = []
         for kind, content in zip(self.kinds, self.contents, strict=True):
             if content:
-                placed = self.search.get_packing(kind, content)
-                if placed is None:
+                load = self.search.get_packing(kind, content)
+                if load is None:
                     self.is_certain = False
                     return None
-                plan.append(Load(kind, placed))
+                plan.append(load)
         return tuple(plan)
-
-
-# The physical rules
 
 
 def _mirror(placed: list[Placed], container: Container) -> Iterator[list[Placed]]:
@@ -500,71 +511,7 @@ def _drop(placed: Sequence[Placed], taken: Sequence[Space]) -> list[Placed]:
         below = (
             region[4]
             for region in regions
-            if region[4] <= box.y and _get_shared_base(region, box.region)
+            if region[4] <= box.y and get_shared_base(region, box.region)
         )
         fallen.append(box._replace(y=max(below, default=0)))
     return fallen
-
-
-def follows_rules(
-    problem: Problem, placed: Sequence[Placed], container: Container
-) -> bool:
-    """Tell if the boxes in a container follow the physical rules.
-
-    They must be in the empty part and not overlap. The fixed ones do not need support.
-    """
-    levels = container.levels
-    on_level = [0] * len(levels)
-    for box in placed:
-        on_level[container.find_level(box.y)] += problem.boxes[box.box].weight
-    for level, total in zip(levels, on_level, strict=True):
-        if level.max_weight is not None and total > level.max_weight:
-            return False
-    if not problem.has_physics:
-        return True
-
-    boxes = problem.all_boxes
-    first_fixed = len(placed)
-    placed = [*placed, *container.fixed]
-    for low in placed:
-        if not boxes[low.box].stackable:
-            top = low.y + low.height
-            ceiling = levels[container.find_level(low.y)].ceiling
-            if any(
-                top <= p.y < ceiling and _get_shared_base(low.region, p.region)
-                for p in placed
-            ):
-                return False
-
-    # From the highest one, so that each box already has all that it holds.
-    floors = {level.floor for level in levels}
-    held: defaultdict[int, Fraction] = defaultdict(Fraction)
-    for n in sorted(range(len(placed)), key=lambda n: -placed[n].y):
-        box = placed[n]
-        max_load = boxes[box.box].max_load
-        if max_load is not None and held[n] > max_load:
-            return False
-        if box.y in floors:
-            continue
-
-        areas = {
-            m: area
-            for m, low in enumerate(placed)
-            if low.y + low.height == box.y
-            and (area := _get_shared_base(low.region, box.region))
-        }
-        contact = sum(areas.values())
-        needed = problem.min_support * box.width * box.depth
-        if n < first_fixed and contact < needed:
-            return False
-        weight = boxes[box.box].weight + held[n]
-        for m, area in areas.items():
-            held[m] += weight * Fraction(area, contact)
-    return True
-
-
-def _get_shared_base(one: Space, other: Space) -> int:
-    """Return the area that two regions share when they are seen from above."""
-    width = min(one[3], other[3]) - max(one[0], other[0])
-    depth = min(one[5], other[5]) - max(one[2], other[2])
-    return width * depth if width > 0 and depth > 0 else 0

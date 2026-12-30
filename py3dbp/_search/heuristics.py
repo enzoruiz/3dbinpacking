@@ -19,9 +19,10 @@ from typing import Any
 
 from .._spaces import Space
 from ..models import Door
+from .balance import choose_out
 from .budget import Budget, BudgetExhausted
 from .loading import Block, Loading, Physics, find_blocks
-from .problem import Plan, Problem, Size
+from .problem import Load, Plan, Problem, Size
 
 
 class Order(Enum):
@@ -345,7 +346,7 @@ class _Builder:
                     continue
                 rest = left[:]
                 loading = self.start(number, smallest)
-                self.fill(loading, rest, rule)
+                loading = self.fill(loading, rest, rule)
                 if not loading.blocks:
                     continue
                 if not any(rest):
@@ -369,8 +370,65 @@ class _Builder:
             loadings.append(loading)
         return loadings
 
-    def fill(self, loading: Loading, left: list[int], rule: Rule) -> None:
-        """Place boxes until no more fit, and take them out of left."""
+    def fill(self, loading: Loading, left: list[int], rule: Rule) -> Loading:
+        """Place boxes until no more fit, and take them out of left.
+
+        The answer is another loading when some had to go out again, for their weight.
+        """
+        self._fill_all(loading, left, rule)
+        return self.balance(loading, left)
+
+    def balance(self, loading: Loading, left: list[int]) -> Loading:
+        """Move the boxes to follow the limits on where the weight is.
+
+        If no way is found, some of them go back to left.
+        """
+        container = self.problem.containers[loading.container]
+        while container.limits and loading.blocks:
+            load = loading.to_load()
+            moved, out = choose_out(self.problem, container, load.placed, self.spend)
+            if moved is not None:
+                loading.moved = moved
+                break
+            boxes = self.problem.boxes
+            broken = {boxes[load.placed[n].box].group for n in out}
+            broken &= self.problem.together
+            removed = set(out)
+            kept = []
+            for n, placed in enumerate(load.placed):
+                if n in removed or boxes[placed.box].group in broken:
+                    left[placed.box] += 1
+                else:
+                    kept.append(placed)
+            blocks = find_blocks(self.problem, Load(loading.container, tuple(kept)))
+            loading = self.refill(loading.container, blocks, left)
+        return loading
+
+    def refill(self, container: int, blocks: list[Block], left: list[int]) -> Loading:
+        """Place blocks again. One that has lost its support goes to left.
+
+        If it has to be with others, they go to left too, and it starts again.
+        """
+        boxes = self.problem.boxes
+        smallest = self.find_smallest(left)
+        while True:
+            loading = self.start(container, smallest)
+            lost = []
+            for block in blocks:
+                if loading.allows(block):
+                    self.place(loading, block)
+                else:
+                    lost.append(block)
+            broken = {boxes[block.box].group for block in lost} & self.problem.together
+            if broken:
+                lost = [block for block in blocks if boxes[block.box].group in broken]
+                blocks = [b for b in blocks if boxes[b.box].group not in broken]
+            for block in lost:
+                left[block.box] += block.boxes
+            if not broken:
+                return loading
+
+    def _fill_all(self, loading: Loading, left: list[int], rule: Rule) -> None:
         groups = [boxes for boxes in self._together if left[boxes[0]]]
         if not groups:
             self._fill(loading, left, rule)
@@ -776,7 +834,14 @@ class _Improvement:
     def start(self, plan: Plan) -> None:
         for load in plan:
             blocks = find_blocks(self._problem, load)
-            loading = self._refill(load.container, blocks, self._left)
+            loading = self._builder.refill(load.container, blocks, self._left)
+            if load.moved is not None:
+                if loading.used_volume == sum(
+                    self._problem.boxes[p.box].volume for p in load.placed
+                ):
+                    loading.moved = load.moved
+                else:
+                    loading = self._builder.balance(loading, self._left)
             if loading.blocks:  # it can refuse all that the exhaustive search placed
                 self._loadings.append(loading)
             for block in blocks:
@@ -936,31 +1001,7 @@ class _Improvement:
         if loadings and random.random() < 0.8:
             self._empty(loadings.pop(0), left)
 
-        new = self._refill(loading.container, kept, left)
-        self._builder.fill(new, left, rule)
+        new = self._builder.refill(loading.container, kept, left)
+        new = self._builder.fill(new, left, rule)
         if new.blocks:
             loadings.append(new)
-
-    def _refill(self, container: int, blocks: list[Block], left: list[int]) -> Loading:
-        """Place blocks again. One that has lost its support goes to left.
-
-        If it has to be with others, they go to left too, and it starts again.
-        """
-        boxes = self._problem.boxes
-        smallest = self._builder.find_smallest(left)
-        while True:
-            loading = self._builder.start(container, smallest)
-            lost = []
-            for block in blocks:
-                if loading.allows(block):
-                    self._builder.place(loading, block)
-                else:
-                    lost.append(block)
-            broken = {boxes[block.box].group for block in lost} & self._problem.together
-            if broken:
-                lost = [block for block in blocks if boxes[block.box].group in broken]
-                blocks = [b for b in blocks if boxes[b.box].group not in broken]
-            for block in lost:
-                left[block.box] += block.boxes
-            if not broken:
-                return loading

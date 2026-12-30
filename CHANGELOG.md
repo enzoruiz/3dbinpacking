@@ -2,6 +2,11 @@
 
 A short summary of what each version brings. Newest first.
 
+## Next version
+
+- **New:** know where the weight of each bin is with `center_of_gravity`, and say where it has to be with `Bin(..., balance=Balance(width=(0.4, 0.6), depth=(0.4, 0.6)))` (#95).
+- **New:** `Reason.BALANCE`, for an item that has room but would put the weight in a bad place (#95).
+
 ## 2.2.0 (2026-12-30)
 
 Know which boxes to buy, and in which order to load the truck. Code for 2.0 and 2.1 works as it is, with the same results.

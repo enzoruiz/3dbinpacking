@@ -199,7 +199,7 @@ def _read_plan(
 
 def _sort(problem: Problem, load: Load) -> list[Placed]:
     """Return the boxes from the bottom up, or in the order to load them with a door."""
-    placed = sorted(load.placed, key=lambda p: (p.y, p.z, p.x))
+    placed = sorted(load.final, key=lambda p: (p.y, p.z, p.x))
     door = problem.containers[load.container].door
     if door is None:
         return placed

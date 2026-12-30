@@ -67,6 +67,7 @@ class Loading:
         "_sites",
         "blocks",
         "container",
+        "moved",
         "size",
         "smallest",
         "spaces",
@@ -95,6 +96,7 @@ class Loading:
         self._weights_left = [level.max_weight for level in kind.levels]
         self._has_shelf_limits = any(n is not None for n in self._weights_left)
         self.blocks: list[Block] = []
+        self.moved: tuple[Placed, ...] | None = None  # see Load
         self.smallest = smallest
         self._problem = problem
         self._refused: set[int] = set()  # the groups that go apart from what is inside
@@ -259,6 +261,7 @@ class Loading:
                 for column in range(block.columns)
                 for row in range(block.rows)
             ),
+            self.moved,
         )
 
 

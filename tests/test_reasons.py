@@ -114,6 +114,7 @@ def test_the_texts():
         "DOES_NOT_FIT": "it does not fit in any bin, even alone",
         "TOO_HEAVY": "it is too heavy for every place where it fits",
         "GROUP": "no room was found for its whole group",
+        "BALANCE": "there is room for it, but its weight would be in a bad place",
         "NO_ROOM": "no room was found for it",
     }
 
