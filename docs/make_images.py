@@ -1,4 +1,4 @@
-"""Take the pictures of README.md: from example.py, a van and a truck. It needs Chrome.
+"""Take the pictures of README.md: example.py, a van and two trucks. It needs Chrome.
 
 python docs/make_images.py
 """
@@ -12,6 +12,8 @@ from PIL import Image
 
 from py3dbp import (
     UPRIGHT_ROTATIONS,
+    Axle,
+    Balance,
     Bin,
     Door,
     Item,
@@ -75,11 +77,31 @@ def pack_truck() -> PackingResult:
     return pack(items, [truck], min_support=0.8)
 
 
-def take_truck(browser: Browser) -> None:
-    browser.open(pack_truck().to_html(), width=1180, height=760)
+def pack_heavy_truck() -> PackingResult:
+    """Return a truck with heavy items, its two axles and where its weight can be."""
+    engine = Item("Engine", 80, 90, 100, 450, rotations=UPRIGHT_ROTATIONS)
+    pallet = Item("Pallet", 80, 110, 120, 280, rotations=UPRIGHT_ROTATIONS)
+    crate = Item("Crate", 60, 60, 80, 90, rotations=UPRIGHT_ROTATIONS)
+    truck = Bin(
+        "Truck",
+        240,
+        240,
+        600,
+        door=Door.FRONT,
+        balance=Balance(width=(0.45, 0.55), depth=(0.35, 0.55)),
+        axles=[
+            Axle(-100, 7100, empty_load=4300),
+            Axle(420, 11500, empty_load=3200),
+        ],
+    )
+    return pack([engine] * 6 + [pallet] * 7 + [crate] * 12, [truck], min_support=0.8)
+
+
+def take_truck(browser: Browser, result: PackingResult, name: str) -> None:
+    browser.open(result.to_html(), width=1180, height=760)
     browser.run("document.querySelector('#help').hidden = true")
     browser.wait()
-    save(take(browser), "truck.png")
+    save(take(browser), name)
 
 
 def main() -> None:
@@ -109,7 +131,8 @@ def main() -> None:
         browser.run("document.querySelector('#help').hidden = true")
         browser.wait()
         save(take(browser), "van.png")
-        take_truck(browser)
+        take_truck(browser, pack_truck(), "truck.png")
+        take_truck(browser, pack_heavy_truck(), "axles.png")
 
         browser.open(page, "#bin=2&step=0", **size)
         # The picture has no buttons, because in a picture they do nothing.
