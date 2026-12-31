@@ -2,7 +2,7 @@
 
 A short summary of what each version brings. Newest first.
 
-## 2.3.0 (2026-12-30)
+## 2.3.0 (2026-12-31)
 
 Know where the weight is, and put it in a good place. Code for 2.0, 2.1 and 2.2 works as it is, with the same results.
 
