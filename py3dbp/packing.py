@@ -3,14 +3,19 @@
 from collections.abc import Iterable
 from decimal import Decimal
 from fractions import Fraction
+from time import monotonic
 from typing import NamedTuple
 
 from ._numbers import Number, from_fraction, not_negative, positive
 from ._search.doors import find_order, turn
+from ._search.evening import even_out
 from ._search.problem import Load, Placed, Plan, Problem, make_problem
 from ._search.solver import solve
 from .models import Bin, Goal, Item, Placement, read_texts
 from .result import PackedBin, PackingResult
+
+# With a time limit, how much of it is only to make the weights more even.
+EVENING_PART = 0.2
 
 
 class PackingError(Exception):
@@ -26,6 +31,7 @@ def pack(
     time_limit: float | None = None,
     apart: Iterable[tuple[str, str]] = (),
     together: Iterable[str] = (),
+    even_weight: bool = False,
 ) -> PackingResult:
     """Pack the items into the bins.
 
@@ -39,6 +45,10 @@ def pack(
 
     together has groups whose items go all in the same bin. If they do not fit, all of
     them are left out.
+
+    With even_weight, the used bins weigh as much alike as it can make them, with the
+    same bins, the same cost and the same items in them. It does not prove that nothing
+    is more even.
 
     time_limit is how many seconds to look for a better result, or for the proof that
     there is none. It stops before if it finds the proof. Without it, the answer is
@@ -61,7 +71,9 @@ def pack(
     time_limit = read_time_limit("pack()", time_limit)
     check_stops("pack()", items, bins)
 
-    result = pack_unchecked(items, bins, goal, rules, time_limit)
+    result = pack_unchecked(
+        items, bins, goal, rules, time_limit, even_weight=bool(even_weight)
+    )
     if problems := result.check():
         raise PackingError("; ".join(problems))
 
@@ -120,11 +132,17 @@ def pack_unchecked(
     time_limit: float | None = None,
     effort: float = 1,
     deadline: float | None = None,
+    even_weight: bool = False,
 ) -> PackingResult:
     """Do the work of pack() without the last check. See solve() for the effort."""
     support, pairs, groups = rules
     problem = make_problem(items, bins, goal, Fraction(support), pairs, groups)
+    end = None if time_limit is None else monotonic() + time_limit
+    if even_weight and time_limit is not None:
+        time_limit *= 1 - EVENING_PART
     plan, bounds = solve(problem, time_limit, effort, deadline)
+    if even_weight:
+        plan = even_out(problem, plan, end)
 
     packed, unplaced = _read_plan(problem, plan, items, bins)
     return PackingResult(
@@ -199,7 +217,7 @@ def _read_plan(
 
 def _sort(problem: Problem, load: Load) -> list[Placed]:
     """Return the boxes from the bottom up, or in the order to load them with a door."""
-    placed = sorted(load.placed, key=lambda p: (p.y, p.z, p.x))
+    placed = sorted(load.final, key=lambda p: (p.y, p.z, p.x))
     door = problem.containers[load.container].door
     if door is None:
         return placed

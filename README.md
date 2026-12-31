@@ -1,7 +1,7 @@
 # py3dbp: 3D bin packing for Python
 
 [![CI](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml/badge.svg)](https://github.com/enzoruiz/3dbinpacking/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/badge/pypi-v2.2.0-blue)](https://pypi.org/project/py3dbp/)
+[![PyPI](https://img.shields.io/badge/pypi-v2.3.0-blue)](https://pypi.org/project/py3dbp/)
 [![Python versions](https://img.shields.io/pypi/pyversions/py3dbp)](https://pypi.org/project/py3dbp/)
 
 You have some items and some boxes. py3dbp tells you which boxes to use and where to put each item, and shows it to you in 3D.
@@ -13,6 +13,7 @@ You have some items and some boxes. py3dbp tells you which boxes to use and wher
 - **Real rules.** Weight limits, fragile items, items that stay upright, nothing in the air, and items that go together or apart.
 - **Real bins.** Shelves, room to walk, and what is already inside.
 - **Real routes.** Say where the door of the truck is and where each item goes out, and get the order to load.
+- **The weight in its place.** Keep the center of gravity in the middle, respect the limit of each axle, and get boxes of a similar weight.
 - **Results you can trust.** Each one is checked before you get it, and you know if it is proved to be the best.
 - **Easy to see.** One web page shows where everything goes, also to people who do not use Python.
 
@@ -243,6 +244,86 @@ The page shows the door, and each stop with its color. The list goes in the orde
 - What is `fixed` in the bin stays there for the whole route, so it has no stop, and nothing new goes right behind it. An item can go through a `blocked` part, but it does not stay there.
 - Fewer items can fit, because each one needs its way. And `result.is_optimal` is `True` less often: with a door it is harder to prove.
 
+### Give each box a similar weight
+
+When an order needs several boxes, the first ones are full and the last one takes what is left, so one can weigh much more than another. With `even_weight`, the weights are as alike as `pack()` can make them:
+
+```python
+order = [bottle] * 14 + [book] * 20
+for even in (False, True):
+    result = pack(order, [small] * 5, min_support=0.8, even_weight=even)
+    print([float(packed.total_weight) for packed in result.bins])
+```
+
+```text
+[14.7, 11.2, 7.7]
+[11.2, 11.2, 11.2]
+```
+
+The boxes, their cost and the items inside all of them are the same as without it. It does not prove that no other way is more even: `result.is_optimal` is only about the volume and the cost.
+
+### Keep the weight in the middle
+
+A truck with all its weight on one side is hard to drive. Say where its center of gravity can be, as a part of each side: `0.5` is the middle.
+
+```python
+from py3dbp import Balance
+
+safe = Bin(
+    "Truck", 240, 240, 600, balance=Balance(width=(0.45, 0.55), depth=(0.4, 0.6))
+)
+engine = Item("Engine", 80, 90, 100, 450, rotations=UPRIGHT_ROTATIONS)
+
+packed = pack([engine] * 3 + [shoes] * 40, [safe], min_support=0.8).bins[0]
+x, y, z = packed.center_of_gravity
+print(f"{x / 240:.0%} of the width, {z / 600:.0%} of the depth")
+```
+
+```text
+46% of the width, 40% of the depth
+```
+
+- `center_of_gravity` is there for every bin, also without limits. It is from the same corner as the positions, and it counts what is `fixed`. The library takes the weight of each item in its middle.
+- The limits are for the bin when it is full and leaves. For a route with stops, use the axles. `pack()` moves the load to follow them, so it can leave free room next to the walls. Fill that room, so that nothing slides.
+- If the limits do not let an item in, it goes to another bin or stays out, and its reason can be `Reason.BALANCE`.
+- Do not make the limits narrower than you need: with room to choose, more items fit. And `result.is_optimal` is `True` less often, because it is harder to prove.
+
+### Respect the weight on each axle
+
+A truck can be under its total weight and still have too much on one axle. Give its two axles, and `pack()` keeps each one under its limit:
+
+```python
+from py3dbp import Axle
+
+legal = Bin(
+    "Truck",
+    240,
+    240,
+    600,
+    axles=[
+        Axle(-100, 7100, empty_load=4300),  # position, max_load
+        Axle(420, 11500, empty_load=3200),
+    ],
+)
+packed = pack([engine] * 12, [legal], min_support=0.8).bins[0]
+print([round(load) for load in packed.axle_loads])
+```
+
+```text
+[5546, 7354]
+```
+
+`to_html()` shows the load of each axle, the center of gravity and where it can be, and `plot()` draws the center too:
+
+![A truck with its door, the line of an axle, and the center of gravity over the items](https://raw.githubusercontent.com/enzoruiz/3dbinpacking/master/docs/axles.png)
+
+- `position` is how far the axle is from the back wall of the bin (`z = 0`). With `Door.FRONT` that wall is the one behind the driver, so the front axle has a position under 0.
+- `empty_load` is what the axle holds when the truck is empty, and `max_load` is its limit with everything. `axle_loads` counts both.
+- A group of axles is one axle, at its middle. In a trailer, the first "axle" is the kingpin, where it rests on the tractor.
+- When the items have stops, the limits hold also after each stop. It matters: with the back of the truck empty, the front axle can hold more than before.
+- An axle never holds less than 0: the truck would lift it.
+- The library takes the weight of each item in its middle, and the numbers are as good as the ones that you give. It does not replace a scale.
+
 ### Choose the boxes of an item
 
 Frozen food needs the cold truck. Give the names of the boxes where the item can go:
@@ -398,6 +479,21 @@ The last one says only that no room was found. With `result.is_optimal`, you kno
 result = pack([shoes] * 5 + [book] * 8, [small] * 5, time_limit=2)
 ```
 
+### Know how much of the box you need
+
+`used_size` is the width, the height and the depth of the smallest box with all the items inside. Use it to cut a box to its real height, or to pay only for the part of the truck that you use:
+
+```python
+width, height, depth = result.bins[0].used_size
+print(f"You can cut the box at {height} of {small.height}")
+```
+
+```text
+You can cut the box at 29 of 30
+```
+
+`used_size` only measures the result: `pack()` looks for the volume and the cost.
+
 ### See the empty spaces
 
 ```python
@@ -419,7 +515,7 @@ text = json.dumps(result.to_dict())
 
 | | |
 | --- | --- |
-| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume` and `total_weight`. The last three count what was already in it |
+| `result.bins` | The boxes that are used. Each one has its `bin`, `placements`, `volume_usage`, `used_volume`, `used_size`, `total_weight`, `center_of_gravity` and `axle_loads`. The last six count what was already in it |
 | `result.unplaced` | The items without a place |
 | `result.unplaced_reasons` | Why each of them has no place |
 | `result.is_complete` | `True` if every item has a place |
@@ -459,6 +555,7 @@ See [the benchmarks](https://github.com/enzoruiz/3dbinpacking/blob/master/benchm
 ## What it does not do
 
 - It does not choose the height of the shelves: you give it.
+- The limits of `balance` and `axles` are only limits: it does not look for the best balance. `is_optimal` is `True` less often with them.
 - It does not find the best route: you give the stops. Without a `door`, the order of the steps does not consider the way out.
 - With a door, an item moves in a straight line and does not turn on the way. It does not count the room for the person or the forklift: use `blocked` for that.
 - With `time_limit`, the result depends on how fast your computer is, and a very short one can give a worse result than no limit. The first answer always finishes, even if it needs more time.

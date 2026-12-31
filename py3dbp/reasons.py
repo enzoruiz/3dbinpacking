@@ -1,23 +1,25 @@
 """Why an item has no place."""
 
+from collections import Counter
 from collections.abc import Iterator
+from dataclasses import replace
 from decimal import Decimal
 from enum import Enum
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
 from ._numbers import add
-from .models import Bin, Door, Item, Space, find_on_shelf
+from .models import Bin, Door, Goal, Item, Placement, Space, find_on_shelf
 
 if TYPE_CHECKING:
-    from .result import PackingResult
+    from .result import PackedBin, PackingResult
 
 
 class Reason(Enum):
     """Why an item is unplaced. The first one that is true is used.
 
-    With NO_ROOM and GROUP, another packing could have a place for it. The others are
-    certain.
+    With NO_ROOM, GROUP and BALANCE, another packing could have a place for it. The
+    others are certain.
     """
 
     NO_BINS = "there are no bins"
@@ -25,7 +27,11 @@ class Reason(Enum):
     DOES_NOT_FIT = "it does not fit in any bin, even alone"
     TOO_HEAVY = "it is too heavy for every place where it fits"
     GROUP = "no room was found for its whole group"
+    BALANCE = "there is room for it, but its weight would be in a bad place"
     NO_ROOM = "no room was found for it"
+
+
+MOST_TRIES = 50  # places to look at, to know if BALANCE is the reason
 
 
 # An empty space of a bin and the weight that can go in it.
@@ -42,8 +48,12 @@ def find_reasons(result: "PackingResult") -> dict[Item, Reason]:
     for item in dict.fromkeys(result.unplaced):
         reason = _find_certain_reason(item, rooms)
         if reason is None:
-            is_together = item.group in result.together
-            reason = Reason.GROUP if is_together else Reason.NO_ROOM
+            if item.group in result.together:
+                reason = Reason.GROUP
+            elif _is_out_for_balance(result, item):
+                reason = Reason.BALANCE
+            else:
+                reason = Reason.NO_ROOM
         reasons[item] = reason
     return reasons
 
@@ -73,6 +83,59 @@ def _find_certain_reason(item: Item, rooms: dict[Bin, list[_Room]]) -> Reason | 
     return None
 
 
+def _is_out_for_balance(result: "PackingResult", item: Item) -> bool:
+    """Tell if an item could go in some bin as it is, but not with its limits."""
+    from .checker import find_balance_problems, find_problems
+    from .result import PackedBin
+
+    tries = MOST_TRIES
+    bins = list(result.bins)
+    if not (bins and result.goal is Goal.FILL_BIN):
+        used = Counter(packed.bin for packed in bins)
+        free = Counter(result.given_bins) - used
+        bins += [PackedBin(bin, ()) for bin in free]
+    rotations = {rotation.apply(item.size): rotation for rotation in item.rotations}
+    for packed in bins:
+        if packed.bin.balance is None and not packed.bin.axles:
+            continue
+        for space in packed.empty_spaces():
+            for size, rotation in rotations.items():
+                if any(a > b for a, b in zip(size, space.size, strict=True)):
+                    continue
+                if not tries:
+                    return False
+                tries -= 1
+                placement = Placement(item, space.position, rotation)
+                full = _add(packed, placement)
+                alone = replace(
+                    result, items=(), given_bins=(full.bin,), bins=(full,), unplaced=()
+                )
+                bad = set(find_balance_problems(full.bin, full.placements))
+                name = f"bin 1 ({full.bin.name}): "
+                found = {
+                    problem.removeprefix(name)
+                    for problem in find_problems(alone)
+                    if problem.startswith(name)
+                }
+                if bad and found == bad:
+                    return True
+    return False
+
+
+def _add(packed: "PackedBin", placement: Placement) -> "PackedBin":
+    """Return the bin with one more item, after the ones that go out later."""
+    from .result import PackedBin
+
+    stop = placement.item.stop
+    later = [
+        p
+        for p in packed.placements
+        if stop is None or p.item.stop is None or p.item.stop >= stop
+    ]
+    rest = packed.placements[len(later) :]
+    return PackedBin(packed.bin, (*later, placement, *rest))
+
+
 def _get_rooms(bin: Bin) -> list[_Room]:
     """Return the empty spaces of a bin before anything new goes in.
 
@@ -87,6 +150,10 @@ def _get_rooms(bin: Bin) -> list[_Room]:
         if bin.max_weight is not None:
             fixed = (Fraction(p.item.weight) for p in bin.fixed)
             limits.append(Fraction(bin.max_weight) - sum(fixed))
+        if bin.axles:  # both together
+            most = sum(Fraction(a.max_load) - Fraction(a.empty_load) for a in bin.axles)
+            fixed = (Fraction(p.item.weight) for p in bin.fixed)
+            limits.append(Fraction(most - sum(fixed)))
 
         # A space never crosses a shelf, so only the nearest one below holds it.
         floor = Fraction(space.position[1])

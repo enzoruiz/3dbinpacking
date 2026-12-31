@@ -2,9 +2,10 @@ from itertools import combinations, product
 from typing import TYPE_CHECKING
 
 from .models import Door
-from .webpage import get_stops
+from .webpage import get_stops, has_center
 
 if TYPE_CHECKING:
+    from matplotlib.artist import Artist
     from matplotlib.figure import Figure
 
     from .result import PackedBin
@@ -50,6 +51,7 @@ def plot_bin(packed: "PackedBin") -> "Figure":
 
     items = [colors[n % len(colors)] for n in range(len(packed.placements))]
     stops = get_stops(packed)
+    legend: list[Artist] = []
     order = sorted({stop for stop in stops if stop is not None}, reverse=True)
     if order:
         # From dark to light, so that they are different for all eyes.
@@ -57,14 +59,10 @@ def plot_bin(packed: "PackedBin") -> "Figure":
         last = max(1, len(order) - 1)
         of_stop = {stop: ramp(0.2 + 0.8 * n / last)[:3] for n, stop in enumerate(order)}
         items = ["silver" if stop is None else of_stop[stop] for stop in stops]
-        axes.legend(
-            handles=[
-                Patch(facecolor=color, edgecolor="black", label=f"Stop {stop}")
-                for stop, color in of_stop.items()
-            ],
-            loc="upper left",
-            bbox_to_anchor=(-0.25, 1),
-        )
+        legend += [
+            Patch(facecolor=color, edgecolor="black", label=f"Stop {stop}")
+            for stop, color in of_stop.items()
+        ]
 
     if boxes:
         # In a single call, so that matplotlib sorts what is in front.
@@ -111,6 +109,26 @@ def plot_bin(packed: "PackedBin") -> "Figure":
             color="mediumvioletred",
             weight="bold",
         )
+
+    center = packed.center_of_gravity if has_center(packed) else None
+    if center is not None:
+        x, z, y = center
+        # Over the items, with a thin line down to its place on the floor.
+        legend += axes.plot(
+            [x, x],
+            [y, y],
+            [z, 0],
+            color="black",
+            linewidth=1,
+            marker="o",
+            markerfacecolor="white",
+            markeredgewidth=2,
+            markevery=[0],
+            label="Center of gravity",
+            zorder=3,
+        )
+    if legend:
+        axes.legend(handles=legend, loc="upper left", bbox_to_anchor=(-0.25, 1))
 
     axes.set(xlim=(0, width), ylim=(0, depth), zlim=(0, height))
     axes.set(xlabel="width", ylabel="depth", zlabel="height")

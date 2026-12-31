@@ -26,9 +26,23 @@
 <h2 id="bin-title"></h2>
 <p id="bin-data"></p>
 </div>
+<div id="weight" hidden>
+<p><svg width="16" height="16" viewBox="-9 -9 18 18" aria-hidden="true"><use href="#symbol"/></svg><span id="center"></span></p>
+<ul id="axles"></ul>
+<p id="weight-note" class="hint"></p>
+</div>
 <div id="stage">
 <canvas id="view" tabindex="0" role="application" aria-describedby="help"></canvas>
-<div id="labels" aria-hidden="true"></div>
+<div id="labels" aria-hidden="true">
+<svg id="marks" hidden>
+<g id="allowed"><polygon class="halo"/><polygon/></g>
+<g id="center-mark">
+<line class="halo"/><line/>
+<circle id="foot" r="3.5"/>
+<g id="ball"><g id="symbol"><circle r="8.5" fill="#fff"/><circle r="7" fill="#fff" stroke="#000" stroke-width="1.5"/><path d="M0 0V-7A7 7 0 0 1 7 0ZM0 0V7A7 7 0 0 1-7 0Z"/></g></g>
+</g>
+</svg>
+</div>
 <div id="tip" aria-hidden="true" hidden></div>
 <p id="no-view" class="notice" hidden>This browser cannot show the 3D view. The list below has all the data.</p>
 <div id="views" class="buttons" role="group" aria-label="Views">

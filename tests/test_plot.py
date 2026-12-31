@@ -7,7 +7,7 @@ from decimal import Decimal
 import matplotlib
 import pytest
 
-from py3dbp import Bin, Door, Item, Rotation, Shelf, Space
+from py3dbp import Axle, Balance, Bin, Door, Item, Rotation, Shelf, Space
 from py3dbp.result import PackedBin, Placement
 
 matplotlib.use("Agg")
@@ -195,3 +195,37 @@ def test_without_a_door_the_figure_has_no_door_and_no_legend():
     assert list(axes.lines) == []
     assert axes.get_legend() is None
     assert [text.get_text() for text in axes.texts] == ["a"]
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [{"balance": Balance(width=(0, 1))}, {"axles": [Axle(0, 9), Axle(5, 9)]}],
+)
+def test_the_center_of_gravity_is_a_point_over_the_items(tmp_path, limits):
+    items = (place(Item("a", 2, 2, 2, 3), 0, 0, 0), place(Item("b", 2, 2, 2), 2, 0, 0))
+    truck = Bin("bin", 9, 8, 7, **limits)
+    axes = PackedBin(truck, items).plot().axes[0]
+    (mark,) = axes.lines
+    # From the center down to the floor. The third axis is the height.
+    assert [list(axis) for axis in mark.get_data_3d()] == [[1, 1], [1, 1], [1, 0]]
+    (boxes,) = (c for c in axes.collections if isinstance(c, Poly3DCollection))
+    assert mark.get_zorder() > boxes.get_zorder()
+    assert [text.get_text() for text in axes.get_legend().get_texts()] == [
+        "Center of gravity"
+    ]
+    axes.figure.savefig(tmp_path / "bin.png")
+
+    # Without weight there is no center, and without limits it is not drawn.
+    for packed in (PackedBin(truck, ()), PackedBin(Bin("bin", 9, 8, 7), items)):
+        axes = packed.plot().axes[0]
+        assert list(axes.lines) == []
+        assert axes.get_legend() is None
+
+
+def test_the_center_of_gravity_is_in_the_legend_of_the_stops():
+    truck = Bin("bin", 9, 8, 7, door=Door.FRONT, balance=Balance(width=(0, 1)))
+    packed = PackedBin(truck, (place(Item("a", 1, 1, 1, 1, stop=1), 0, 0, 0),))
+    legend = packed.plot().axes[0].get_legend()
+    assert [text.get_text() for text in legend.get_texts()] == [
+        *("Stop 1", "Center of gravity")
+    ]

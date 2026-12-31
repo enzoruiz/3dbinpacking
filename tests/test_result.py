@@ -8,7 +8,7 @@ from decimal import Decimal, localcontext
 
 import pytest
 
-from py3dbp import Bin, Goal, Item, Rotation, find_bin_problems
+from py3dbp import Bin, Goal, Item, Rotation, Shelf, find_bin_problems
 from py3dbp.result import PackedBin, PackingResult, Placement, Space
 
 
@@ -206,9 +206,14 @@ def test_to_dict_gives_plain_values():
                 "max_weight": 10.0,
                 "cost": 7.0,
                 "door": None,
+                "balance": None,
+                "axles": [],
                 "used_volume": 1.0,
                 "volume_usage": 0.125,
+                "used_size": [2.0, 1.0, 0.5],
                 "total_weight": 3.0,
+                "center_of_gravity": [1.1, 0.5, 0.25],
+                "axle_loads": [],
                 "fixed": [],
                 "shelves": [],
                 "blocked": [],
@@ -290,3 +295,21 @@ def test_the_placements_of_a_bin_can_be_a_list():
     assert (packed.used_volume, packed.total_weight) == (8, 1)
     assert find_bin_problems(packed) == []
     assert packed.to_html() == PackedBin(packed.bin, (placement,)).to_html()
+
+
+def test_the_used_size():
+    def measure(*positions, **options):
+        cube = Item("cube", 10, 10, 10)
+        bin = Bin("bin", 30, 30, 30, **options)
+        return PackedBin(bin, tuple(Placement(cube, at) for at in positions)).used_size
+
+    corner = (0, 0, 0)
+    assert measure(corner, (0, 0, 10)) == (10, 10, 20)
+    assert measure((10, 0, 20)) == (10, 10, 10)
+    fixed = [Placement(Item("fixed", 10, 10, 10), corner)]
+    assert measure((20, 0, 0), fixed=fixed) == (30, 10, 10)
+    zone = Space((20, 0, 0), (10, 10, 10))
+    shelf = Shelf(25, 5)
+    assert measure(corner, (0, 0, 10), blocked=[zone], shelves=[shelf]) == (10, 10, 20)
+    assert measure() == (0, 0, 0)
+    assert measure((0, "0.1", 0)) == (10, 10, 10)

@@ -302,7 +302,7 @@ def test_every_rule_gives_valid_plans():
         problem = make_random_problem(seed)
         available = [container.count for container in problem.containers]
         for rule in heuristics.RULES:
-            builder = heuristics._Builder(problem, Budget(float("inf")), Random(0))
+            builder = heuristics.Builder(problem, Budget(float("inf")), Random(0))
             left = [box.count for box in problem.boxes]
             loadings = builder.build(left, rule, available, problem.max_containers)
             plan = tuple(loading.to_load() for loading in loadings)
@@ -365,7 +365,7 @@ def test_the_first_plan_is_fast_with_physical_rules():
     bins = [Bin(str(n), 150 + 10 * n, 200, 150 + 5 * n) for n in range(5)]
     problem = make_problem(items, bins, min_support=Fraction(4, 5))
 
-    builder = heuristics._Builder(problem, Budget(float("inf")), Random(0))
+    builder = heuristics.Builder(problem, Budget(float("inf")), Random(0))
     left = [box.count for box in problem.boxes]
     builder.build(left, heuristics.RULES[0], [1] * 5, 5)
 

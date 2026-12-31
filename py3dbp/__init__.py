@@ -3,6 +3,8 @@ from .checker import find_problems as find_problems
 from .choosing import choose_bins as choose_bins
 from .models import ALL_ROTATIONS as ALL_ROTATIONS
 from .models import UPRIGHT_ROTATIONS as UPRIGHT_ROTATIONS
+from .models import Axle as Axle
+from .models import Balance as Balance
 from .models import Bin as Bin
 from .models import Door as Door
 from .models import Goal as Goal

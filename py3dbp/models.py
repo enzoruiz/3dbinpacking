@@ -218,6 +218,72 @@ class Shelf:
 
 
 @dataclass(frozen=True, init=False)
+class Balance:
+    """Where the center of gravity of a bin can be, from side to side.
+
+    Each limit is a pair of numbers from 0, one end of that side, to 1, the other end.
+    None is no limit.
+    """
+
+    width: tuple[Decimal, Decimal] | None
+    depth: tuple[Decimal, Decimal] | None
+
+    def __init__(
+        self,
+        *,
+        width: Iterable[Number] | None = None,
+        depth: Iterable[Number] | None = None,
+    ) -> None:
+        if width is None and depth is None:
+            raise ValueError("balance: it needs a limit for the width or the depth")
+        object.__setattr__(self, "width", _read_range("width", width))
+        object.__setattr__(self, "depth", _read_range("depth", depth))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "width": None if self.width is None else to_floats(self.width),
+            "depth": None if self.depth is None else to_floats(self.depth),
+        }
+
+
+@dataclass(frozen=True, init=False)
+class Axle:
+    """One of the two places where a truck rests: an axle, or a group of them.
+
+    position is along the depth of the bin, from the same corner as the items, and it
+    can be out of the bin. max_load is the most that it holds, and empty_load is what it
+    already holds without items.
+    """
+
+    position: Decimal
+    max_load: Decimal
+    empty_load: Decimal
+
+    def __init__(
+        self, position: Number, max_load: Number, *, empty_load: Number = 0
+    ) -> None:
+        values = {
+            "position": to_decimal("axle", "position", position),
+            "max_load": not_negative("axle", "max_load", max_load),
+            "empty_load": not_negative("axle", "empty_load", empty_load),
+        }
+        if values["empty_load"] > values["max_load"]:
+            raise ValueError(
+                f"axle: empty_load is {values['empty_load']:f}, "
+                f"over its max_load of {values['max_load']:f}"
+            )
+        for key, value in values.items():
+            object.__setattr__(self, key, value)
+
+    def to_dict(self) -> dict[str, float]:
+        return {
+            "position": float(self.position),
+            "max_load": float(self.max_load),
+            "empty_load": float(self.empty_load),
+        }
+
+
+@dataclass(frozen=True, init=False)
 class Bin:
     """One bin. To have several equal ones, repeat it: [Bin("box", 9, 9, 9)] * 5.
 
@@ -226,6 +292,12 @@ class Bin:
 
     With a door, there is an order to load the new items: the way of each one to the
     door is free, and the stops go from the last one to the first.
+
+    balance says where the center of gravity has to be when the bin is full. The fixed
+    items count.
+
+    axles are the two places where a truck rests. Each one holds from 0 to its limit,
+    also after each stop.
     """
 
     name: str
@@ -238,6 +310,8 @@ class Bin:
     shelves: tuple[Shelf, ...] = field(default=())
     blocked: tuple[Space, ...] = field(default=())
     door: Door | None = field(default=None)
+    balance: Balance | None = field(default=None)
+    axles: tuple[Axle, ...] = field(default=())
 
     def __init__(
         self,
@@ -252,9 +326,13 @@ class Bin:
         shelves: Iterable[Shelf] = (),
         blocked: Iterable[Space] = (),
         door: Door | None = None,
+        balance: Balance | None = None,
+        axles: Iterable[Axle] = (),
     ) -> None:
         if door is not None and not isinstance(door, Door):
             raise TypeError(f"{name}: door must be a Door, got {door!r}")
+        if balance is not None and not isinstance(balance, Balance):
+            raise TypeError(f"{name}: balance must be a Balance, got {balance!r}")
 
         values = {
             "name": name,
@@ -269,6 +347,8 @@ class Bin:
             "shelves": _read_all(name, "shelves", shelves, Shelf),
             "blocked": _read_all(name, "blocked", blocked, Space),
             "door": door,
+            "balance": balance,
+            "axles": _read_axles(name, axles),
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
@@ -321,6 +401,40 @@ def _read_stop(owner: str, stop: int) -> int:
     if number < 1:
         raise ValueError(f"{owner}: stop must be 1 or more, got {stop}")
     return number
+
+
+def _read_axles(owner: str, axles: Iterable[Axle]) -> tuple[Axle, ...]:
+    axles = _read_all(owner, "axles", axles, Axle)
+    if len(axles) not in (0, 2):
+        raise ValueError(
+            f"{owner}: axles needs two of them, got {len(axles)}. A group of axles "
+            "counts as one, at its middle"
+        )
+    if axles and axles[0].position == axles[1].position:
+        raise ValueError(
+            f"{owner}: the two axles are at {axles[0].position:f}. A group of axles "
+            "counts as one, at its middle"
+        )
+    return axles
+
+
+def _read_range(
+    field: str, values: Iterable[Number] | None
+) -> tuple[Decimal, Decimal] | None:
+    if values is None:
+        return None
+    numbers = tuple(not_negative("balance", field, value) for value in values)
+    if len(numbers) != 2:
+        raise ValueError(f"balance: {field} needs two numbers, got {len(numbers)}")
+    low, high = numbers
+    if high > 1:
+        raise ValueError(f"balance: {field} goes from 0 to 1, got {high:f}")
+    if low > high:
+        raise ValueError(
+            f"balance: {field} goes from the lowest to the highest number, "
+            f"got ({low:f}, {high:f})"
+        )
+    return low, high
 
 
 def _read_three(owner: str, field: str, values: Iterable[Number]) -> Position:

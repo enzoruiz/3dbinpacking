@@ -15,6 +15,8 @@ from browser import CHROME, Browser
 from matplotlib import image
 
 from py3dbp import (
+    Axle,
+    Balance,
     Bin,
     Door,
     Goal,
@@ -275,7 +277,7 @@ def test_the_texts_of_the_page(browser):
         "1 item",
     ]
     assert browser.text("#bin-data") == (
-        "10 × 10 × 10 · 25.6% full · 3 items · weight 6 of 20"
+        "10 × 10 × 10 · 25.6% full · used size 4 × 8 × 8 · 3 items · weight 6 of 20"
     )
     assert browser.text("#unplaced-list") == (
         "2 × left 9 × 9 × 9 · no room was found for it"
@@ -692,7 +694,8 @@ def test_each_shelf_has_only_the_weight_that_is_on_it():
 def test_the_lists_have_what_is_in_the_bin(browser):
     browser.open(FULL.to_html())
     assert browser.text("#bin-data") == (
-        "10 × 10 × 10 · 19.2% full · 2 items · 1 already there · weight 12 of 50"
+        "10 × 10 × 10 · 19.2% full · used size 10 × 9.5 × 4 · 2 items"
+        " · 1 already there · weight 12 of 50"
     )
     assert browser.text("#step-text") == "2 of 2 items"
     lines = browser.text("#item-list").splitlines()
@@ -881,7 +884,8 @@ def test_the_data_without_a_door_is_the_same_as_before():
     data = read_data(make_result([SCENE, OTHER], [left]).to_html())
     for packed in data["bins"]:
         assert list(packed) == [
-            *("name", "size", "weight", "maxWeight", "usage", "items", "extras")
+            *("name", "size", "usedSize", "weight", "maxWeight", "usage"),
+            *("items", "extras"),
         ]
         assert all(len(item) == 4 for item in packed["items"])
     for kind in data["kinds"]:
@@ -1164,6 +1168,216 @@ def test_both_ways_to_draw_a_route_give_the_same(tmp_path):
                 for address in ("", "#item=2", "#view=top", "#view=side"):
                     browser.open(make_route(door).to_html(), address)
                     taken.append(take_photo(browser, tmp_path))
+            photos.append(taken)
+        finally:
+            browser.close()
+    for one, other in zip(*photos, strict=True):
+        different = abs(one - other).max(axis=2) > 0.1
+        assert different.mean() < 0.01  # only some points of the edges
+
+
+# The weight: the center of gravity, where it can be, and the axles.
+
+HEAVY = [
+    put(Item("low", 4, 4, 4, 2000, rotations=FIXED), 0, 0, 0),
+    put(Item("high", 4, 4, 4, 1000, rotations=FIXED), 0, 4, 0),
+    put(Item("front", 4, 8, 4, 3000, rotations=FIXED), 0, 0, 4),
+]
+AXLES = [Axle(-2, 3000, empty_load=500), Axle(8, 11500, empty_load=1000)]
+
+
+def make_loaded(**options):
+    """The center of gravity is at 2 from the left, 4 from the back and 3.67 high."""
+    options = {"balance": Balance(width=(0.1, 0.6)), "axles": AXLES, **options}
+    return PackedBin(Bin("truck", 10, 10, 10, **options), tuple(HEAVY))
+
+
+LOADED = make_loaded()
+CENTER = "Center of gravity: 2 from the left (20%, limits 10% to 60%), "
+CENTER += "4 from the back (40%), 3.67 from the floor"
+
+
+def read_color(browser, name):
+    text = browser.run(
+        f"getComputedStyle(document.documentElement).getPropertyValue('{name}')"
+    ).strip()
+    return [int(text[n : n + 2], 16) / 255 for n in (1, 3, 5)]
+
+
+def get_weight(browser):
+    return list(filter(None, browser.text("#weight").splitlines()))
+
+
+def get_center_of(browser, selector):
+    return browser.run(
+        f"(() => {{ const r = document.querySelector('{selector}')"
+        ".getBoundingClientRect();"
+        "return [r.x + r.width / 2, r.y + r.height / 2]; })()"
+    )
+
+
+def test_the_data_of_the_weight():
+    (packed,) = read_data(LOADED.to_html())["bins"]
+    assert packed["usedSize"] == ["4", "8", "8"]
+    assert packed["center"] == pytest.approx([2, 11 / 3, 4])
+    assert packed["balance"] == [["0.1", "0.6"], None]
+    assert packed["axles"] == [
+        {"position": "-2", "load": 2900, "maxLoad": "3000"},
+        {"position": "8", "load": 4600, "maxLoad": "11500"},
+    ]
+
+    (packed,) = read_data(make_loaded(axles=()).to_html())["bins"]
+    assert "center" in packed and "balance" in packed and "axles" not in packed
+    (packed,) = read_data(make_loaded(balance=None).to_html())["bins"]
+    assert "center" in packed and "axles" in packed and "balance" not in packed
+
+
+@needs_chrome
+def test_the_weight_in_text(browser):
+    browser.open(LOADED.to_html())
+    assert "used size 4 × 8 × 8" in browser.text("#bin-data")
+    *lines, note = get_weight(browser)
+    assert lines == [CENTER, "Axle at -2: 2,900 of 3,000", "Axle at 8: 4,600 of 11,500"]
+    assert "when the bin is full" in note
+    assert "part of the floor" in note
+    # Also for who does not see the drawing.
+    label = browser.run("document.querySelector('#view').getAttribute('aria-label')")
+    assert all(line in label for line in lines)
+    # Only the axle that is inside has its line, and its word.
+    assert "Axle at 8" in browser.text("#labels")
+    assert "Axle at -2" not in browser.text("#labels")
+
+    # It is of the full bin, also when not everything is in the drawing.
+    browser.press("#less")
+    hide_the_tower(browser)
+    assert get_weight(browser) == [*lines, note]
+
+    # Each bin has its own.
+    browser.open(make_result([LOADED, make_loaded(axles=())]).to_html())
+    browser.press("#bin-list li:nth-child(2) button")
+    assert get_weight(browser)[0] == CENTER
+    assert "Axle" not in browser.text("#scene")
+
+
+@needs_chrome
+def test_what_is_over_its_limit_says_it(browser):
+    balance = Balance(width=(0.5, 0.6), depth=(0.4, 0.5))
+    axles = [Axle(0, 3500), Axle(8, "2999.5")]
+    browser.open(make_loaded(balance=balance, axles=axles).to_html())
+    assert get_weight(browser)[:3] == [
+        "Center of gravity: 2 from the left (20%, limits 50% to 60%, out of them), "
+        "4 from the back (40%, limits 40% to 50%), 3.67 from the floor",
+        "Axle at 0: 3,000 of 3,500",
+        "Axle at 8: 3,000 of 2,999.5, over its limit by 0.5",
+    ]
+    assert "Axle at 8, over its limit" in browser.text("#labels")
+
+
+@needs_chrome
+def test_without_any_weight_there_is_no_center(browser):
+    packed = PackedBin(Bin("b", 2, 2, 2, balance=Balance(depth=(0, 0.5))), ())
+    browser.open(packed.to_html())
+    text = "Center of gravity: none, because nothing has weight"
+    assert get_weight(browser)[0] == text
+    assert get_boxes_of(browser, "#center-mark") == [[0, 0, 0, 0]]
+
+
+@needs_chrome
+@pytest.mark.parametrize("dark", [False, True])
+def test_the_marks_of_the_weight(browser, tmp_path, dark):
+    browser.open(LOADED.to_html(), "#view=front", dark=dark)
+    place = get_place(browser, 0.2, 11 / 30)
+    assert get_center_of(browser, "#ball") == pytest.approx(place, abs=2)
+    foot = get_place(browser, 0.2, 0)
+    assert get_center_of(browser, "#foot") == pytest.approx(foot, abs=2)
+    # It is seen through the tower, and it takes neither its place nor its click.
+    photo, colors = take_photo(browser, tmp_path), get_colors(browser)
+    x, y = map(round, place)
+    assert max(photo[y - 3, x + 3]) < 0.1 and min(photo[y - 3, x - 3]) > 0.9
+    for out in (-14, 14):
+        assert find_name(photo, colors, x + out, y) == "front"
+    browser.click(*place)
+    assert browser.text("#selected-title") == "2. front"
+
+    browser.open(LOADED.to_html(), "#view=top", dark=dark)
+    photo, colors = take_photo(browser, tmp_path), get_colors(browser)
+
+    def look(x, y):
+        x, y = map(round, get_place(browser, x, y))
+        return photo[y, x]
+
+    # The whole depth, because it has no limit, but not on the items.
+    good, floor = read_color(browser, "--good"), look(0.8, 0.5)
+    for y in (0.05, 0.5, 0.95):
+        inside = look(0.5, y)
+        assert abs(look(0.8, y) - floor).max() < 0.02
+        assert abs(inside - floor).max() > 0.1
+        assert abs(inside - good).sum() < abs(floor - good).sum()
+    assert find_name(photo, colors, *get_place(browser, 0.3, 0.3)) == "front"
+
+    # The line of the axle goes from side to side, and a little out.
+    text = read_color(browser, "--text")
+    for x in (-0.02, 0.8, 1.02):
+        x, y = map(round, get_place(browser, x, 0.2))
+        area = photo[y - 3 : y + 4, x].astype(float)
+        assert abs(area - text).max(axis=1).min() < 0.25
+
+
+@needs_chrome
+@pytest.mark.parametrize("width", [1280, 360])
+def test_the_words_of_the_axles_are_over_no_other(browser, width):
+    axles = [Axle(200, 9000), Axle(420, 9000)]
+    truck = Bin("truck", 240, 240, 600, door=Door.FRONT, axles=axles)
+    page = PackedBin(truck, (put(Item("a", 9, 9, 9, 9), 0, 0, 0),)).to_html()
+    for view in ("3d", "front", "side", "top"):
+        browser.open(page, f"#view={view}", width=width, height=800)
+        axles = get_boxes_of(browser, "#labels .axle")
+        assert len(axles) == 2
+        others = get_boxes_of(browser, "#labels span:not(.axle), .buttons")
+        for n, (left, top, right, bottom) in enumerate(axles):
+            for other in (*others, *axles[:n]):
+                apart = right <= other[0] or other[2] <= left
+                assert apart or bottom <= other[1] or other[3] <= top, view
+    assert browser.run("document.documentElement.scrollWidth") <= width
+
+
+@needs_chrome
+def test_the_weight_with_only_the_keyboard(browser):
+    browser.open(LOADED.to_html())
+    browser.run("document.querySelector('#view').focus()")
+    before = get_center_of(browser, "#ball")
+    browser.type("ArrowLeft")
+    assert get_center_of(browser, "#ball") != before
+    browser.type("2")
+    place = get_place(browser, 0.2, 11 / 30)
+    assert get_center_of(browser, "#ball") == pytest.approx(place, abs=2)
+
+
+@needs_chrome
+def test_without_balance_and_axles_the_page_has_no_marks(browser):
+    for packed in (SCENE, FULL, ROUTE):
+        assert not {"center", "balance", "axles"} & set(
+            read_data(packed.to_html())["bins"][0]
+        )
+        # Also after another bin that has them.
+        browser.open(make_result([LOADED, packed]).to_html(), "#bin=1")
+        browser.press("#bin-list li:nth-child(2) button")
+        assert browser.run("document.querySelector('#weight').hidden")
+        assert get_boxes_of(browser, "#marks") == [[0, 0, 0, 0]]
+        assert "Axle" not in browser.text("body")
+        assert "gravity" not in browser.text("body")
+
+
+@needs_chrome
+def test_both_ways_to_draw_the_weight_give_the_same(tmp_path):
+    photos = []
+    for options in ([], ["--disable-3d-apis"]):
+        browser = Browser(*options)
+        try:
+            taken = []
+            for address in ("", "#item=1", "#step=0", "#view=top", "#view=side"):
+                browser.open(LOADED.to_html(), address)
+                taken.append(take_photo(browser, tmp_path))
             photos.append(taken)
         finally:
             browser.close()
