@@ -67,6 +67,9 @@ class Item:
     only_on_top has the only groups that can be above it, also with a gap.
     max_stack is how many items with its name can be in a stack, one above another,
     counting this one. Others in between change nothing, and a shelf ends both rules.
+    gap is the free room on its four sides, whatever its rotation is: to the walls, to
+    the blocked zones and to the other items. Between two items the larger gap counts.
+    There is none above or below.
     """
 
     name: str
@@ -83,6 +86,7 @@ class Item:
     priority: int | None = field(default=None)
     only_on_top: tuple[str, ...] | None = field(default=None)
     max_stack: int | None = field(default=None)
+    gap: Decimal = field(default=Decimal(0))
 
     def __init__(
         self,
@@ -101,6 +105,7 @@ class Item:
         priority: int | None = None,
         only_on_top: Iterable[str] | str | None = None,
         max_stack: int | None = None,
+        gap: Number = 0,
     ) -> None:
         allowed = (rotations,) if isinstance(rotations, Rotation) else tuple(rotations)
         if not allowed or not all(isinstance(r, Rotation) for r in allowed):
@@ -144,6 +149,7 @@ class Item:
             "priority": _read_position(name, "priority", priority),
             "only_on_top": only_on_top,
             "max_stack": _read_position(name, "max_stack", max_stack),
+            "gap": not_negative(name, "gap", gap),
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
@@ -505,4 +511,5 @@ def describe_item(item: Item) -> dict[str, Any]:
         "priority": item.priority,
         "only_on_top": None if item.only_on_top is None else list(item.only_on_top),
         "max_stack": item.max_stack,
+        "gap": float(item.gap),
     }

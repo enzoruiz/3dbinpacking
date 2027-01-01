@@ -10,6 +10,9 @@ container. When it is full, settle() looks for another way to put the same boxes
    search are too large for that.
 3. It exchanges boxes with the same size and another weight.
 
+With gaps, a cut is only where there is enough room between both sides, and each part
+knows how much it needs before and after it.
+
 It does not try everything. When it finds nothing, that is not a proof of anything.
 
 All the centers here are doubled, so that they are whole numbers.
@@ -23,8 +26,8 @@ from typing import NamedTuple
 
 from .._spaces import Space
 from ..models import Door
-from .problem import Container, Placed, Problem
-from .rules import follows_rules
+from .problem import Container, Placed, Problem, get_distance
+from .rules import follows_rules, get_shared_base
 
 MOST_TRIES = 3_000  # exchanges of parts or boxes, for each axis
 MOST_ROUNDS = 3  # over both axes
@@ -59,6 +62,8 @@ class _Part:
     moments: list[Fraction]
     lowest_stop: int
     highest_stop: int
+    before: int = 0  # the room that its gaps need before it, and after it
+    after: int = 0
     is_mirrored: bool = False
 
 
@@ -71,6 +76,21 @@ class _Line:
     free: Fraction
     can_mirror: bool
     direction: int  # 1 if the door is at the end of the axis, -1 at the start, or 0
+
+    def find_starts(self) -> list[Fraction]:
+        """Return where each part starts, when all are pushed to the start.
+
+        The last number is where the line ends, with the room that it needs there.
+        """
+        starts = []
+        end, after = self.start, 0
+        for part in self.parts:
+            if after or part.before:
+                end += max(after, part.before)
+            starts.append(end)
+            end += part.length
+            after = part.after
+        return [*starts, end + after]
 
 
 def settle(
@@ -161,12 +181,15 @@ def _get_center(placed: Placed, axis: int) -> int:
     return 2 * placed[1 + axis] + placed[4 + axis]
 
 
-def _find_obstacles(container: Container) -> list[Space]:
-    """Return what is in the way of a box that moves without going up or down."""
+def _find_obstacles(container: Container) -> list[tuple[Space, int | None]]:
+    """Return what is in the way of a box that moves without going up or down.
+
+    Each one comes with the gap that it asks for.
+    """
     width, _, depth = container.size
     return [
-        region
-        for region in container.taken
+        (region, gap)
+        for region, gap in zip(container.taken, container.gaps, strict=True)
         if (region[0], region[2], region[3], region[5]) != (0, 0, width, depth)
     ]
 
@@ -192,6 +215,8 @@ class _Side:
         self._tries = 0
         self._obstacles = _find_obstacles(container)
         # The room behind the last whole unit counts, if nothing can be in the way.
+        self._gaps = [problem.boxes[p.box].gap for p in placed]
+        self._has_gaps = any(self._gaps)
         self._end = (
             Fraction(container.size[axis])
             if container.taken
@@ -213,7 +238,6 @@ class _Side:
                 weight = sum(part.weights[n] for part in line.parts)
                 totals[n] += weight
                 reach[n] += 2 * weight * line.free
-        self._exact_reach = reach
         self._reach = [float(value) for value in reach]
         self._now = [float(value) for value in now]
         self._rows = [
@@ -260,14 +284,23 @@ class _Side:
     def _cut(self, members: list[int], axis: int) -> list[list[int]]:
         """Return groups that no line across the axis cuts, from the start."""
         ordered = sorted(members, key=lambda n: self._placed[n][1 + axis])
+        gaps = self._gaps
+        # Where the gap of each box begins, or the one of something that goes later.
+        limits: list[float | Fraction] = []
+        limit: float | Fraction = inf
+        for n in reversed(ordered):
+            limit = min(limit, self._placed[n][1 + axis] - gaps[n])
+            limits.append(limit)
         groups: list[list[int]] = []
         end: float | Fraction = -inf
-        for n in ordered:
+        end_of_gap: float | Fraction = -inf
+        for n, limit in zip(ordered, reversed(limits), strict=True):
             start = self._placed[n][1 + axis]
-            if not groups or start >= end:
+            if not groups or (start >= end_of_gap and limit >= end):
                 groups.append([])
             groups[-1].append(n)
             end = max(end, start + self._placed[n][4 + axis])
+            end_of_gap = max(end_of_gap, start + self._placed[n][4 + axis] + gaps[n])
         return groups
 
     def _get_direction(self, axis: int) -> int:
@@ -286,9 +319,11 @@ class _Side:
         direction = self._get_direction(self._axis)
         if room is None:
             parts = [self._make_part(group) for group in self._cut(members, self._axis)]
-            free = self._end - sum(part.length for part in parts)
-            return _Line(parts, Fraction(0), free, not direction, direction)
+            line = _Line(parts, Fraction(0), Fraction(0), not direction, direction)
+            line.free = self._end - line.find_starts()[-1]
+            return line
         part = self._make_part(members)
+        part.before = part.after = 0  # the gaps are already out of its room
         low, high = room
         return _Line([part], part.start + low, high - low, False, direction)
 
@@ -309,9 +344,16 @@ class _Side:
                     weights[i] += box.weight
                     moments[i] += moment
         low, high = self._get_stops(members)
-        return _Part(
+        part = _Part(
             members, Fraction(start), Fraction(end - start), weights, moments, low, high
         )
+        for n in members:
+            placed, gap = self._placed[n], self._gaps[n]
+            if gap:
+                first = placed[1 + axis]
+                part.before = max(part.before, gap - (first - start))
+                part.after = max(part.after, gap - (end - first - placed[4 + axis]))
+        return part
 
     def _find_range(self, members: list[int]) -> tuple[Fraction, Fraction] | None:
         """Return how far some boxes can move back and on, or None if they are free.
@@ -320,25 +362,31 @@ class _Side:
         """
         a, b = 1 + self._axis, 1 + self._other  # in a box; one less in a region
         boxes = [self._placed[n] for n in members]
+        gaps = [self._gaps[n] for n in members]
         near = [
-            (region, p)
-            for region in self._obstacles
-            for p in boxes
-            if p[b] < region[b + 2] and p[b] + p[b + 3] > region[b - 1]
+            (region, p, distance)
+            for region, other in self._obstacles
+            for p, gap in zip(boxes, gaps, strict=True)
+            for distance in (get_distance(gap, other),)
+            if p[b] < region[b + 2] + distance
+            and p[b] + p[b + 3] > region[b - 1] - distance
         ]
         if not near:
             return None
 
-        back = Fraction(min(p[a] for p in boxes))
-        on = Fraction(self._end - max(p[a] + p[a + 3] for p in boxes))
-        for region, p in near:
+        back = Fraction(min(p[a] - gap for p, gap in zip(boxes, gaps, strict=True)))
+        on = Fraction(
+            self._end
+            - max(p[a] + p[a + 3] + gap for p, gap in zip(boxes, gaps, strict=True))
+        )
+        for region, p, distance in near:
             start, end = p[a], p[a] + p[a + 3]
             if p.y < region[4] and p.y + p.height > region[1]:
                 if region[a - 1] >= end:
-                    on = min(on, Fraction(region[a - 1] - end))
+                    on = min(on, Fraction(region[a - 1] - end - distance))
                 else:
-                    back = min(back, Fraction(start - region[a + 2]))
-            elif p.y == region[4] and start < region[a + 2] and end > region[a - 1]:
+                    back = min(back, Fraction(start - region[a + 2] - distance))
+            elif p.y == region[4] and get_shared_base(region, p.region):
                 return Fraction(0), Fraction(0)  # what holds it does not move
         return -back, on
 
@@ -347,11 +395,9 @@ class _Side:
     def _sum_line(self, line: _Line) -> list[Fraction]:
         """Return the moments of a line that is pushed to its start."""
         totals = [Fraction(0)] * len(self._moments)
-        start = line.start
-        for part in line.parts:
+        for part, start in zip(line.parts, line.find_starts(), strict=False):
             for n, moment in enumerate(part.moments):
                 totals[n] += moment + 2 * start * part.weights[n]
-            start += part.length
         return totals
 
     def _get_excess(self, now: Sequence[float]) -> float:
@@ -380,9 +426,16 @@ class _Side:
                     self._spend(3 + 2 * len(self._rows))
                     if self._tries > MOST_TRIES:
                         return excess
-                    before = self._sum_line(line) if len(change) > 1 else None
+                    # With gaps, the room that is left can also change.
+                    old = line.free, self._reach
+                    is_simple = len(change) == 1 and not self._has_gaps
+                    before = None if is_simple else self._sum_line(line)
                     moments = self._try_change(line, change, before)
                     if moments is None:
+                        continue
+                    if line.free < 0:
+                        _make(line, change)
+                        line.free, self._reach = old
                         continue
                     new_excess = self._get_excess(moments)
                     if new_excess < excess - ALMOST:
@@ -392,7 +445,8 @@ class _Side:
                         if excess <= 0:
                             return excess
                     else:
-                        _undo(line, change)
+                        _make(line, change)
+                        line.free, self._reach = old
         return excess
 
     def _try_change(
@@ -407,13 +461,19 @@ class _Side:
                 now + float(new - was)
                 for now, new, was in zip(self._now, part.moments, old, strict=True)
             ]
-        first, second = change
         self._spend(len(line.parts))
-        if line.direction and not _can_swap(line, first, second):
+        if line.direction and not _can_swap(line, *change):
             return None
-        parts = line.parts
-        parts[first], parts[second] = parts[second], parts[first]
+        _make(line, change)
         after = self._sum_line(line)
+        if self._has_gaps:
+            free = self._end - line.find_starts()[-1]
+            self._reach = [
+                reach + 2 * sum(part.weights[n] for part in line.parts) * more
+                for more in (float(free - line.free),)
+                for n, reach in enumerate(self._reach)
+            ]
+            line.free = free
         return [
             now + float(new - was)
             for now, new, was in zip(self._now, after, before, strict=True)
@@ -423,9 +483,10 @@ class _Side:
         """Exchange two boxes with the same size, and return the new excess."""
         boxes = self._problem.boxes
         placed = self._place(Fraction(0))
-        by_size: dict[tuple[int, int, int, int], list[int]] = {}
+        by_size: dict[tuple[int, ...], list[int]] = {}
         for n, p in enumerate(placed):
-            by_size.setdefault((*p.size, boxes[p.box].stop), []).append(n)
+            box = boxes[p.box]
+            by_size.setdefault((*p.size, box.stop, box.gap), []).append(n)
         for members in by_size.values():
             if len({boxes[placed[n].box].weight for n in members}) < 2:
                 continue
@@ -456,14 +517,14 @@ class _Side:
                     if not self._follows_rules(new):
                         continue
                     old = self._placed, self._lines, self._now, self._rows
-                    old_reach = self._reach, self._exact_reach
+                    old_reach = self._reach
                     self._placed = tuple(new)
                     self._measure()
                     new_excess = self._get_excess(self._now)
                     if new_excess < excess - ALMOST:
                         return new_excess
                     self._placed, self._lines, self._now, self._rows = old
-                    self._reach, self._exact_reach = old_reach
+                    self._reach = old_reach
         return None
 
     def _follows_rules(self, placed: list[Placed]) -> bool:
@@ -480,12 +541,15 @@ class _Side:
     def _finish(self) -> tuple[Placed, ...] | None:
         """Move everything as little as possible, and check it with exact numbers."""
         now = [Fraction(0)] * len(self._moments)
+        reach = [Fraction(0)] * len(self._moments)
         for line in self._lines:
             for n, moment in enumerate(self._sum_line(line)):
                 now[n] += moment
+                weight = sum(part.weights[n] for part in line.parts)
+                reach[n] += 2 * weight * line.free
         low, high = Fraction(0), Fraction(1)
         for row in self._rows:
-            slope = row.slope * self._exact_reach[row.moment]
+            slope = row.slope * reach[row.moment]
             left = -row.slope * now[row.moment] - row.rest
             if slope > 0:
                 high = min(high, left / slope)
@@ -523,8 +587,8 @@ class _Side:
                 move = (ceil(count) if up else floor(count)) * step
                 if move > line.free:
                     move = floor(line.free / step) * step
-            start = line.start + move
-            for part in line.parts:
+            for part, first in zip(line.parts, line.find_starts(), strict=False):
+                start = first + move
                 for n in part.members:
                     p = self._placed[n]
                     inside = p[1 + axis] - part.start
@@ -533,7 +597,6 @@ class _Side:
                     values = list(p)
                     values[1 + axis] = _simplify(start + inside)
                     new[n] = Placed(*values)
-                start += part.length
         return tuple(new)
 
     # Taking out
@@ -649,7 +712,8 @@ def _get_changes(line: _Line) -> Iterator[tuple[int, ...]]:
                 yield n, m
 
 
-def _undo(line: _Line, change: tuple[int, ...]) -> None:
+def _make(line: _Line, change: tuple[int, ...]) -> None:
+    """Make a change. To make it again is to undo it."""
     if len(change) == 1:
         _mirror(line.parts[change[0]])
     else:
@@ -660,6 +724,7 @@ def _undo(line: _Line, change: tuple[int, ...]) -> None:
 
 def _mirror(part: _Part) -> None:
     part.is_mirrored = not part.is_mirrored
+    part.before, part.after = part.after, part.before
     part.moments = [
         2 * part.length * weight - moment
         for weight, moment in zip(part.weights, part.moments, strict=True)

@@ -157,10 +157,35 @@ Glasses
 ```
 
 - An item without a group cannot go above one with `only_on_top`. What is under that one can be anything.
-- Above counts also with a gap, or with other items in between. A shelf ends it: what is over the shelf is not above what is under it.
+- Above counts also with air in between, or with other items in between. A shelf ends it: what is over the shelf is not above what is under it.
 - If the items of a stack have different limits, the lowest one counts.
 - What is fixed in the bin follows these rules too.
 - With these rules the items are placed one by one, so a large order can take longer.
+
+### Leave free room around an item
+
+Some items need air, padding, or room for the hands of who loads them. Say how much with `gap`, in the same unit as the sizes:
+
+```python
+battery = Item("Battery", 30, 20, 20, 12, gap=2)
+
+result = pack([battery, battery], [Bin("Box", 34, 20, 46)])
+for placement in result.bins[0].placements:
+    print(*placement.position)
+```
+
+```text
+2 0 2
+2 0 24
+```
+
+- The gap is on the four sides, whatever way the item is turned. There is none above or below, so the items can go in a stack.
+- Between two items side by side the larger of their gaps counts: they are not added up. One of the two directions is enough, width or depth.
+- It is also the distance to the walls, to the side of the door and to the `blocked` parts.
+- A new item also respects the gap of what is `fixed`. But what is fixed can be as close to the rest as it already is.
+- It counts only for the final place, not for the way to the door.
+- The gaps are not part of `used_volume`, `volume_usage` or `used_size`.
+- `result.is_optimal` is `True` less often, because what is proved about the volume and the cost does not count the gaps.
 
 ### Pack around what is already in the bin
 
@@ -549,7 +574,7 @@ space = result.bins[0].empty_spaces()[0]  # the largest one
 print(space.position, space.size)
 ```
 
-The spaces can overlap, so do not add up their volumes.
+The spaces can overlap, so do not add up their volumes. An item fits if it fits in one of them, but that is for items without a `gap`: the spaces do not leave out the gaps.
 
 ### Save the result as JSON
 

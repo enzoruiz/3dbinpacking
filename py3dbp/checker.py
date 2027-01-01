@@ -158,6 +158,7 @@ def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> lis
         *_check_bounds(placements, regions, size),
         *_check_overlaps(placements, regions),
         *_check_taken(bin, placements, regions, shelves, zones),
+        *_check_gaps(bin, placements, size, regions, zones),
         *_check_weight(bin, placements, "items" if new else "fixed items"),
         *_check_shelves(bin, placements, regions, shelves),
         *_check_support(
@@ -304,6 +305,76 @@ def _check_taken(
     for n, m in sorted(_find_pairs(regions, zones)):
         zone = _describe_position(bin.blocked[m])
         yield f"{_describe(placements[n])} is in the blocked zone at {zone}"
+
+
+def _check_gaps(
+    bin: Bin,
+    placements: Sequence[Placement],
+    size: Sequence[int],
+    regions: Sequence[Region],
+    zones: Sequence[Region],
+) -> Iterator[str]:
+    """Look for new items that are too close to a wall, a blocked zone or another item.
+
+    What is already fixed in the bin can be as close as it is.
+    """
+    first_new = len(bin.fixed)
+    if first_new == len(placements) or not any(p.item.gap for p in placements):
+        return
+
+    # In a smaller unit, where the gaps are whole numbers too.
+    gaps, scale = _scale_gaps(bin, placements, size)
+    regions = [_multiply(region, scale) for region in regions]
+    zones = [_multiply(zone, scale) for zone in zones]
+    wide = [
+        (x1 - gap, y1, z1 - gap, x2 + gap, y2, z2 + gap)
+        for (x1, y1, z1, x2, y2, z2), gap in zip(regions, gaps, strict=True)
+    ]
+
+    for n in range(first_new, len(placements)):
+        near = [
+            AXES[axis]
+            for axis in (0, 2)
+            if regions[n][axis] >= 0 and regions[n][axis + 3] <= size[axis] * scale
+            if wide[n][axis] < 0 or wide[n][axis + 3] > size[axis] * scale
+        ]
+        if near:
+            yield (
+                f"{_describe(placements[n])} is closer than its gap of "
+                f"{placements[n].item.gap:f} to a wall, in {', '.join(near)}"
+            )
+
+    # What overlaps is already reported.
+    for n, m in sorted({*_find_pairs(wide, zones)} - {*_find_pairs(regions, zones)}):
+        if n >= first_new:
+            yield (
+                f"{_describe(placements[n])} is closer than its gap of "
+                f"{placements[n].item.gap:f} to the blocked zone at "
+                f"{_describe_position(bin.blocked[m])}"
+            )
+    close = {(min(n, m), max(n, m)) for n, m in _find_pairs(wide, regions) if n != m}
+    for n, m in sorted(close - {*_find_pairs(regions, regions)}):
+        if m >= first_new:  # the fixed ones are the first
+            one, other = placements[n], placements[m]
+            needed = max(one.item.gap, other.item.gap)
+            yield (
+                f"{_describe(one)} and {_describe(other)} are closer than {needed:f}"
+            )
+
+
+def _scale_gaps(
+    bin: Bin, placements: Sequence[Placement], size: Sequence[int]
+) -> tuple[list[int], int]:
+    """Return the gaps in whole numbers, and by how much to multiply the regions."""
+    unit = Fraction(bin.width) / size[0]
+    gaps = [Fraction(p.item.gap) / unit for p in placements]
+    scale = lcm(*{gap.denominator for gap in gaps})
+    return [int(gap * scale) for gap in gaps], scale
+
+
+def _multiply(region: Region, scale: int) -> Region:
+    x1, y1, z1, x2, y2, z2 = region
+    return x1 * scale, y1 * scale, z1 * scale, x2 * scale, y2 * scale, z2 * scale
 
 
 def _check_shelves(

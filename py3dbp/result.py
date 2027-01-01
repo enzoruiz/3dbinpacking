@@ -106,19 +106,42 @@ class PackedBin:
     def empty_spaces(self) -> tuple[Space, ...]:
         """Return the largest empty spaces, the biggest first.
 
-        They overlap: a box fits somewhere if it fits inside one of them.
+        They overlap: a box fits somewhere if it fits inside one of them. That is for
+        items without a gap: these spaces do not leave out the gaps.
         """
-        return self._find_empty_spaces(self.bin.blocked)
+        return self._find_empty_spaces()
 
-    def _find_empty_spaces(self, blocked: Iterable[Space]) -> tuple[Space, ...]:
-        """Return the same for other blocked zones. It is only for the library."""
+    def _find_empty_spaces(
+        self, closed: Iterable[Space] = (), gap: Decimal | None = None
+    ) -> tuple[Space, ...]:
+        """Return the same without some more zones. It is only for the library.
+
+        With a gap, they are the places for an item that has it: all the gaps are out.
+        """
         zero = Decimal(0)
-        corners: list[tuple[Decimal, ...]] = [(zero, zero, zero, *self.bin.size)]
+
+        def find_corners(thing: Placement | Space, gap: Decimal) -> tuple[Decimal, ...]:
+            margins = gap, zero, gap
+            low = (
+                add(start, margin.copy_negate())
+                for start, margin in zip(thing.position, margins, strict=True)
+            )
+            high = map(add, thing.position, thing.size, margins)
+            return *low, *high
+
+        margin = gap or zero
+        width, height, depth = self.bin.size
+        inside = add(width, margin.copy_negate()), add(depth, margin.copy_negate())
+        if min(inside) <= margin:
+            return ()
+        corners: list[tuple[Decimal, ...]] = [
+            (margin, zero, margin, inside[0], height, inside[1])
+        ]
         for placement in self._everything:
-            opposite = map(add, placement.position, placement.size)
-            corners.append((*placement.position, *opposite))
-        for zone in blocked:
-            corners.append((*zone.position, *map(add, zone.position, zone.size)))
+            wanted = zero if gap is None else max(gap, placement.item.gap)
+            corners.append(find_corners(placement, wanted))
+        corners += [find_corners(zone, margin) for zone in self.bin.blocked]
+        corners += [find_corners(zone, zero) for zone in closed]
         for shelf in self.bin.shelves:
             top = add(shelf.height, shelf.thickness)
             corners.append(

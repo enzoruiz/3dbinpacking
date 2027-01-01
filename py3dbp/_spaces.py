@@ -118,6 +118,12 @@ def cut(
     return kept
 
 
+def widen(region: Space, gap: int) -> Space:
+    """Return a region with a gap on its four sides. None above or below."""
+    x1, y1, z1, x2, y2, z2 = region
+    return x1 - gap, y1, z1 - gap, x2 + gap, y2, z2 + gap
+
+
 def subtract(region: Space, block: Space) -> list[Space]:
     """Return what is left of a region without a block, in parts that do not overlap."""
     parts = []

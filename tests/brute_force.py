@@ -163,6 +163,26 @@ def add_stacks(
     return new_items, new_bins
 
 
+def add_gaps(
+    rng: Random, items: Sequence[Item], bins: Sequence[Bin]
+) -> tuple[list[Item], list[Bin]]:
+    """Return the same with gaps, also for what is fixed. Some items are still equal."""
+    sizes = rng.choice(((1,), (0, 1), (0, 0, 1, 2), (1, 2)))
+    gaps = {item: Decimal(rng.choice(sizes)) for item in items}
+    new_bins = []
+    for bin in bins:
+        fixed = tuple(
+            Placement(
+                replace_values(p.item, gap=Decimal(rng.choice(sizes))),
+                p.position,
+                p.rotation,
+            )
+            for p in bin.fixed
+        )
+        new_bins.append(replace_values(bin, fixed=fixed))
+    return [replace_values(item, gap=gaps[item]) for item in items], new_bins
+
+
 def are_fixed_right(bin: Bin) -> bool:
     """Tell if what is fixed in a bin follows the rules."""
     levels, limits = get_levels(bin)
@@ -204,6 +224,10 @@ def solve(
         chosen = [items[n] for n in numbers]
         inside = [placement.item for placement in bin.fixed]
         taken = [get_cells(placement) for placement in bin.fixed]
+        gaps = [
+            widen(cells, int(placement.item.gap))
+            for cells, placement in zip(taken, bin.fixed, strict=True)
+        ]
         zones = [get_cells(zone) for zone in bin.blocked]
         levels, limits = get_levels(bin)
         for shelf in bin.shelves:
@@ -240,11 +264,11 @@ def solve(
                 and (bin.door is None or can_load(chosen, places, bin, taken))
                 and is_balanced(everything, places + taken, bin)
                 and are_axles_right(everything, places + taken, bin)
-                for places in try_all(chosen, size, taken + zones)
+                for places in try_all(chosen, size, taken + zones, gaps)
             )
         if bin.door is not None:
-            return can_fill_by_the_door(chosen, bin, taken, zones)
-        return can_fill(chosen, size, taken + zones)
+            return can_fill_by_the_door(chosen, bin, taken, zones, gaps)
+        return can_fill(chosen, size, taken + zones, gaps)
 
     lowest: dict[Any, int] = {}
     # Each item goes to one of the bins, or stays out (None).
@@ -308,14 +332,26 @@ def get_cells(placement: Placement | Space) -> Cells:
     )
 
 
+@lru_cache(maxsize=10_000)
+def widen(cells: Cells, gap: int) -> Cells:
+    """Return some cells and those nearer than the gap, also out of the bin."""
+    near = range(-gap, gap + 1)
+    return frozenset((x + a, y, z + b) for x, y, z in cells for a in near for b in near)
+
+
 @lru_cache(maxsize=100)
 def get_places(item: Item, size: Cell) -> tuple[Cells, ...]:
-    """Return the cells of an item in each position and rotation."""
+    """Return the cells of an item in each position and rotation, with its gap."""
     places = set()
+    gap = int(item.gap)
+    margins = gap, 0, gap
     for rotation in item.rotations:
         sides = [int(side) for side in rotation.apply(item.size)]
         for corner in product(
-            *(range(b - a + 1) for a, b in zip(sides, size, strict=True))
+            *(
+                range(m, b - a - m + 1)
+                for a, b, m in zip(sides, size, margins, strict=True)
+            )
         ):
             places.add(
                 frozenset(
@@ -327,30 +363,60 @@ def get_places(item: Item, size: Cell) -> tuple[Cells, ...]:
     return tuple(sorted(places, key=sorted))
 
 
-def can_fill(items: Sequence[Item], size: Cell, fixed: Sequence[Cells] = ()) -> bool:
+def get_free_places(
+    item: Item, size: Cell, taken: Cells, closed: Cells
+) -> list[tuple[Cells, Cells]]:
+    """Return the places of an item, each one without its gap and with it.
+
+    The gap cannot be in what is taken, and the item cannot be in what is closed: that
+    is the gap of the fixed items.
+    """
+    places = [(cells, widen(cells, int(item.gap))) for cells in get_places(item, size)]
+    return [
+        (cells, wide)
+        for cells, wide in places
+        if not wide & taken and not cells & closed
+    ]
+
+
+def can_fill(
+    items: Sequence[Item],
+    size: Cell,
+    fixed: Sequence[Cells] = (),
+    gaps: Sequence[Cells] = (),
+) -> bool:
     """Tell if the items fit. It keeps only the way that it is trying.
 
     Each cell is one bit of a number, to check fast if two items overlap.
     """
     bits = {cell: 1 << n for n, cell in enumerate(product(*map(range, size)))}
     # A zone can overlap another one, or be partly inside a shelf.
-    taken = {cell for cells in fixed for cell in cells}
-    taken_at_first = sum(bits[cell] for cell in taken)
-    free = len(bits) - taken_at_first.bit_count()
-    if sum(int(item.volume) for item in items) > free:
+    taken = frozenset[Cell]().union(*fixed)
+    closed = frozenset[Cell]().union(*gaps)
+    if sum(int(item.volume) for item in items) > len(bits) - len(taken):
         return False
+
+    def to_number(cells: Cells) -> int:
+        return sum(bits[cell] for cell in cells if cell in bits)
+
     options = [
-        [sum(bits[cell] for cell in place) for place in get_places(item, size)]
+        [
+            (to_number(cells), to_number(wide))
+            for cells, wide in get_free_places(item, size, taken, closed)
+        ]
         for item in sorted(items, key=lambda item: -item.volume)
     ]
 
-    def place_from(n: int, taken: int) -> bool:
+    def place_from(n: int, inside: int, near: int) -> bool:
+        """near has what is inside with its gaps."""
         return n == len(options) or any(
-            not taken & place and place_from(n + 1, taken | place)
-            for place in options[n]
+            not cells & near
+            and not wide & inside
+            and place_from(n + 1, inside | cells, near | wide)
+            for cells, wide in options[n]
         )
 
-    return place_from(0, taken_at_first)
+    return place_from(0, 0, 0)
 
 
 def is_balanced(items: Sequence[Item], places: Sequence[Cells], bin: Bin) -> bool:
@@ -460,7 +526,11 @@ def can_load(
 
 
 def can_fill_by_the_door(
-    items: Sequence[Item], bin: Bin, fixed: Sequence[Cells], zones: Sequence[Cells]
+    items: Sequence[Item],
+    bin: Bin,
+    fixed: Sequence[Cells],
+    zones: Sequence[Cells],
+    gaps: Sequence[Cells] = (),
 ) -> bool:
     """Tell if the items can go in one by one, trying every order and every place.
 
@@ -472,44 +542,62 @@ def can_fill_by_the_door(
     def to_number(cells: Cells) -> int:
         return sum(bits[cell] for cell in cells if cell in bits)
 
-    inside_at_first = to_number(frozenset().union(*fixed))
-    closed = to_number(frozenset().union(*zones))
+    inside_at_first = frozenset[Cell]().union(*fixed)
+    taken = inside_at_first.union(*zones)
+    closed = frozenset[Cell]().union(*gaps)
     options = {
         item: [
-            tuple(map(to_number, (cells, get_way(cells, bin), get_cells_under(cells))))
-            for cells in get_places(item, size)
+            tuple(
+                map(
+                    to_number,
+                    (cells, wide, get_way(cells, bin), get_cells_under(cells)),
+                )
+            )
+            for cells, wide in get_free_places(item, size, taken, closed)
         ]
         for item in items
     }
 
     @cache
-    def load(left: tuple[int, ...], inside: int, under: int) -> bool:
-        """under has the cells just under what is already loaded."""
+    def load(left: tuple[int, ...], inside: int, near: int, under: int) -> bool:
+        """near has what is new with its gaps, and under the cells just under it."""
         if not left:
             return True
         last = max(items[n].stop or 0 for n in left)
         for n in left:
             if (items[n].stop or 0) == last:
                 rest = tuple(m for m in left if m != n)
-                for cells, way, below in options[items[n]]:
-                    if not cells & (inside | closed | under) and not way & inside:
-                        if load(rest, inside | cells, under | below):
+                for cells, wide, way, below in options[items[n]]:
+                    if not cells & (near | under) and not (wide | way) & inside:
+                        if load(rest, inside | cells, near | wide, under | below):
                             return True
         return False
 
-    return load(tuple(range(len(items))), inside_at_first, 0)
+    everything = tuple(range(len(items)))
+    # The gaps of the new ones are already far from what is fixed.
+    return load(everything, to_number(inside_at_first), 0, 0)
 
 
 def try_all(
-    items: Sequence[Item], size: Cell, fixed: Sequence[Cells] = ()
+    items: Sequence[Item],
+    size: Cell,
+    fixed: Sequence[Cells] = (),
+    gaps: Sequence[Cells] = (),
 ) -> Iterator[list[Cells]]:
     if not items:
         yield []
         return
-    for places in try_all(items[:-1], size, fixed):
-        for place in get_places(items[-1], size):
-            if not any(place & other for other in (*places, *fixed)):
-                yield [*places, place]
+    taken = frozenset[Cell]().union(*fixed)
+    closed = frozenset[Cell]().union(*gaps)
+    last = get_free_places(items[-1], size, taken, closed)
+    others = [int(item.gap) for item in items[:-1]]
+    for places in try_all(items[:-1], size, fixed, gaps):
+        for cells, wide in last:
+            if not any(
+                wide & other or cells & widen(other, gap)
+                for other, gap in zip(places, others, strict=True)
+            ):
+                yield [*places, cells]
 
 
 def follows_rules(
