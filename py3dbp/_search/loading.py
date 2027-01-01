@@ -9,6 +9,7 @@ from .._spaces import Space, cut
 from ..models import Door
 from .doors import Doorway, Passage, get_shadow
 from .problem import Box, Load, Placed, Problem, Size, accepts
+from .rules import Stack, is_too_high, make_stack
 
 # The base of a placed box: its lowest corner (x, z), then the opposite one.
 Base = tuple[int, int, int, int]
@@ -308,10 +309,12 @@ class Physics:
     __slots__ = (
         "boxes",
         "has_limits",
+        "has_stack_rules",
         "levels",
         "_most",
         "_placed",
         "_spare",
+        "_stacks",
         "_under",
         "support",
     )
@@ -333,6 +336,9 @@ class Physics:
         # that are too heavy. Less than this can also be too much, if the weight gets to
         # a box in several ways, so the others need the complete sum.
         self._most: list[tuple[int, int] | None] = []
+        # If some box says what goes above it, the stack that ends in each placed one.
+        self.has_stack_rules = any(box.has_stack_rules for box in self.boxes)
+        self._stacks: list[Stack] = []
         for placed in problem.containers[container].fixed:
             self.place(Block(*placed))
 
@@ -342,6 +348,7 @@ class Physics:
         new._spare = self._spare.copy()
         new._under = self._under.copy()  # its lists never change
         new._most = self._most.copy()
+        new._stacks = self._stacks.copy()
         return new
 
     def look_at(self, x1: int, y: int, z1: int, x2: int, z2: int) -> "Site":
@@ -349,11 +356,7 @@ class Physics:
 
         What is on other shelves does not count.
         """
-        floor, ceiling = 0, None
-        if len(self.levels) > 1:
-            floor, ceiling, _ = next(
-                level for level in self.levels if y < level.ceiling
-            )
+        floor, ceiling = self._find_level(y)
         tops: list[Top] = []
         fragile: list[Base] = []
         above: list[tuple[int, Base]] = []
@@ -380,7 +383,83 @@ class Physics:
             most_weight = sum(
                 (Fraction(*limit) for limit in limits if limit), Fraction(0)
             )
-        return Site(self, y, y == floor, tops, fragile, above, most_area, most_weight)
+        site = Site(self, y, y == floor, tops, fragile, above, most_area, most_weight)
+        if self.has_stack_rules:
+            site.lower, site.higher = self._find_stack(x1, y, z1, x2, z2)
+        return site
+
+    def _find_level(self, y: int) -> tuple[int, int | None]:
+        """Return where the level of a height starts and ends, if there are shelves."""
+        if len(self.levels) == 1:
+            return 0, None
+        floor, ceiling, _ = next(level for level in self.levels if y < level.ceiling)
+        return floor, ceiling
+
+    def _find_stack(
+        self, x1: int, y: int, z1: int, x2: int, z2: int
+    ) -> tuple[list[Top], list[Top]]:
+        """Return the boxes under a base and above it that can matter for the order."""
+        floor, ceiling = self._find_level(y)
+        lower: list[Top] = []
+        higher: list[Top] = []
+        for n, (number, a1, b1, c1, a2, b2, c2) in enumerate(self._placed):
+            if a1 >= x2 or a2 <= x1 or c1 >= z2 or c2 <= z1:
+                continue
+            if b1 < floor or (ceiling is not None and b1 >= ceiling):
+                continue
+            box = self.boxes[number]
+            if b2 > y:
+                higher.append((n, a1, c1, a2, c2))
+            elif box.only_on_top is not None or box.name is not None:
+                lower.append((n, a1, c1, a2, c2))
+        return lower, higher
+
+    def accepts_stack(self, number: int, lower: list[int], higher: list[int]) -> bool:
+        """Tell if a new box can go above some placed ones and under others."""
+        box = self.boxes[number]
+        for n in lower:
+            accepted = self.boxes[self._placed[n][0]].only_on_top
+            if accepted is not None and box.group not in accepted:
+                return False
+        if box.only_on_top is not None:
+            for n in higher:
+                if self.boxes[self._placed[n][0]].group not in box.only_on_top:
+                    return False
+        if box.name is None:
+            return True
+        stacks = self._count_stacks(box, lower, higher)
+        return not any(is_too_high(stack) for stack in stacks.values())
+
+    def _count_stacks(
+        self, box: Box, lower: list[int], higher: list[int]
+    ) -> dict[int, Stack]:
+        """Return the stacks that a new box changes: its own, and those above it."""
+
+        def is_equal(n: int) -> bool:
+            return self.boxes[self._placed[n][0]].name == box.name
+
+        new = len(self._placed)
+        stacks = {new: make_stack(box, [self._stacks[n] for n in lower if is_equal(n)])}
+        above = {n for n in higher if is_equal(n)}
+        if not above:
+            return stacks
+
+        # It goes under others: count again those that are above it, from the lowest.
+        lowest = min(self._placed[n][2] for n in above)
+        others = [
+            n for n, p in enumerate(self._placed) if p[2] >= lowest and is_equal(n)
+        ]
+        for n in sorted(others, key=lambda n: self._placed[n][2]):
+            number, x1, y, z1, x2, _, z2 = self._placed[n]
+            under = [
+                m for m in self._find_stack(x1, y, z1, x2, z2)[0] if is_equal(m[0])
+            ]
+            if n in above or any(m in stacks for m, *_ in under):
+                known = [stacks.get(m, self._stacks[m]) for m, *_ in under]
+                if n in above:
+                    known.append(stacks[new])
+                stacks[n] = make_stack(self.boxes[number], known)
+        return stacks
 
     def can_hold(self, under: list[tuple[int, int]], weight: int) -> bool:
         """Tell if some boxes, and all that is below, can hold more weight."""
@@ -411,6 +490,16 @@ class Physics:
             self._spare.append(self.boxes[number].max_load)
             self._under.append(under)
             self._update_most(changed)
+        if self.has_stack_rules:
+            box = self.boxes[number]
+            stacks = {}
+            if box.name is not None:
+                near = self._find_stack(x, y, z, x + width, z + depth)
+                lower, higher = ([n for n, *_ in tops] for tops in near)
+                stacks = self._count_stacks(box, lower, higher)
+            self._stacks.append((0, None))
+            for n, stack in stacks.items():
+                self._stacks[n] = stack
         self._placed.append((number, x, y, z, x + width, y + height, z + depth))
 
     def _update_most(self, changed: set[int]) -> None:
@@ -471,6 +560,8 @@ class Site:
         "_physics",
         "_tops",
         "_y",
+        "higher",
+        "lower",
     )
 
     def __init__(
@@ -492,11 +583,15 @@ class Site:
         self._above = above  # where each one starts, and its base
         self._most_area = most_area  # that can support a box
         self._most_weight = most_weight  # that it can hold, None without a limit
+        # What can matter when a box says what goes above it.
+        self.lower: list[Top] = []
+        self.higher: list[Top] = []
 
     @property
     def neighbours(self) -> int:
         """How many boxes there are to compare with."""
-        return len(self._tops) + len(self._fragile) + len(self._above)
+        near = len(self._tops) + len(self._fragile) + len(self._above)
+        return near + len(self.lower) + len(self.higher)
 
     @property
     def can_support(self) -> bool:
@@ -531,6 +626,17 @@ class Site:
                     # What is above and has no support would rest on this box.
                     if not box.stackable or start == top:
                         return False
+        if self.lower or self.higher:
+            lower, higher = (
+                [
+                    n
+                    for n, a1, c1, a2, c2 in tops
+                    if a1 < x2 and a2 > x and c1 < z2 and c2 > z
+                ]
+                for tops in (self.lower, self.higher)
+            )
+            if not physics.accepts_stack(number, lower, higher):
+                return False
 
         if self._is_floor:
             return True

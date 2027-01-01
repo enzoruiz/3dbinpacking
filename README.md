@@ -136,6 +136,32 @@ Item("Glasses", 20, 10, 20, max_weight_on_top=2)  # it holds up to 2, with all t
 
 Use them together with `min_support`: an item that floats puts no weight on the others.
 
+### Say what goes on top of what
+
+`only_on_top` has the groups that can be above an item, and `max_stack` says how many items with the same name can be in a stack.
+
+```python
+glass = Item("Glasses", 30, 20, 30, group="glass", only_on_top=["glass"])
+tools = Item("Tools", 30, 20, 30, group="tools")
+water = Item("Water", 40, 30, 30, 18, max_stack=4)
+
+result = pack([glass, glass, tools], [Bin("Box", 30, 60, 30)])
+for placement in sorted(result.bins[0].placements, key=lambda p: p.position[1]):
+    print(placement.item.name)
+```
+
+```text
+Tools
+Glasses
+Glasses
+```
+
+- An item without a group cannot go above one with `only_on_top`. What is under that one can be anything.
+- Above counts also with a gap, or with other items in between. A shelf ends it: what is over the shelf is not above what is under it.
+- If the items of a stack have different limits, the lowest one counts.
+- What is fixed in the bin follows these rules too.
+- With these rules the items are placed one by one, so a large order can take longer.
+
 ### Pack around what is already in the bin
 
 Say what is inside and where. It can be a load from before, a fridge that has to stay by the door, or a column. `pack()` does not move it, and puts the rest around it.

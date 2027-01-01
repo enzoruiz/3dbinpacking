@@ -5,6 +5,7 @@ A short summary of what each version brings. Newest first.
 ## Next version
 
 - **New:** say what goes in first when not everything fits, with `Item(..., priority=1)`. 1 is what matters most, and the items without it go last. `priority_bounds` says how much of each priority can be placed at most, with what the result places of the ones before (#107).
+- **New:** say what can be on top of an item with `Item(..., only_on_top=["glass"])`, and how many items with the same name can be in a stack with `Item(..., max_stack=4)` (#108).
 
 ## 2.3.0 (2026-12-31)
 

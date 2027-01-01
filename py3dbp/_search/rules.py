@@ -1,11 +1,15 @@
 """The physical rules, for a container that is already full."""
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from fractions import Fraction
 
 from .._spaces import Space
-from .problem import Container, Placed, Problem
+from .problem import Box, Container, Placed, Problem
+
+# How many equal boxes there are at most in a stack that ends in some box, and how many
+# more can go on it, or None without a limit.
+Stack = tuple[int, int | None]
 
 
 def follows_rules(
@@ -37,6 +41,9 @@ def follows_rules(
                 for p in placed
             ):
                 return False
+    if any(box.has_stack_rules for box in boxes):
+        if not _are_stacks_right(boxes, placed, container):
+            return False
 
     # From the highest one, so that each box already has all that it holds.
     floors = {level.floor for level in levels}
@@ -63,6 +70,45 @@ def follows_rules(
         for m, area in areas.items():
             held[m] += weight * Fraction(area, contact)
     return True
+
+
+def _are_stacks_right(
+    boxes: Sequence[Box], placed: Sequence[Placed], container: Container
+) -> bool:
+    """Tell if each box accepts what is above it, and no stack has too many."""
+    levels = [container.find_level(p.y) for p in placed]
+    stacks: list[Stack] = [(0, None)] * len(placed)
+    for n in sorted(range(len(placed)), key=lambda n: placed[n].y):
+        high = placed[n]
+        box = boxes[high.box]
+        equal = []
+        for m, low in enumerate(placed):
+            if levels[m] != levels[n] or low.y + low.height > high.y:
+                continue
+            if not get_shared_base(low.region, high.region):
+                continue
+            under = boxes[low.box]
+            if under.only_on_top is not None and box.group not in under.only_on_top:
+                return False
+            if box.name is not None and under.name == box.name:
+                equal.append(stacks[m])
+        stacks[n] = make_stack(box, equal)
+    return not any(is_too_high(stack) for stack in stacks)
+
+
+def make_stack(box: Box, under: Iterable[Stack]) -> Stack:
+    """Return the stack that ends in a box, from those of the equal ones under it."""
+    under = list(under)
+    count = 1 + max((below for below, _ in under), default=0)
+    limits = [left - 1 for _, left in under if left is not None]
+    if box.max_stack is not None:
+        limits.append(box.max_stack - count)
+    return count, min(limits, default=None)
+
+
+def is_too_high(stack: Stack) -> bool:
+    _, left = stack
+    return left is not None and left < 0
 
 
 def get_shared_base(one: Space, other: Space) -> int:

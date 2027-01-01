@@ -7,6 +7,7 @@ for the best space for it. A rule says which way to use and how to compare. Then
 improve() takes a part of the plan out and fills it again, many times.
 """
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -22,7 +23,7 @@ from ..models import Door
 from .balance import choose_out
 from .budget import Budget, BudgetExhausted
 from .loading import Block, Loading, Physics, find_blocks
-from .problem import Load, Plan, Problem, Size
+from .problem import Box, Load, Plan, Problem, Size
 
 
 class Order(Enum):
@@ -50,6 +51,7 @@ class First(Enum):
     LONGEST_SIDE = "longest side"
     BASE = "base"
     WEIGHT = "weight"
+    BOTTOM = "bottom"  # what accepts more above it than what accepts it
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +76,9 @@ class Rule:
     # they were all equal. Then the rest.
     share: int = 0
 
+
+# BOTTOM only says something when a box has only_on_top.
+FIRSTS = tuple(first for first in First if first is not First.BOTTOM)
 
 ORDERS = tuple(order for order in Order if order is not Order.DOOR)
 
@@ -112,6 +117,9 @@ DOOR_RULES = (
     Rule(first=First.BASE, order=Order.DOOR, fit=Fit.GAPS, by_stop=True),
     Rule(first=First.WEIGHT, order=Order.DOOR, by_stop=True),
 )
+
+# Only if a box has only_on_top: the others can place on the floor what has to go up.
+BOTTOM_RULE = Rule(first=First.BOTTOM, order=Order.LOW_DEEP)
 
 
 def build_plans(problem: Problem, budget: Budget) -> Plan:
@@ -169,6 +177,17 @@ def get_rules(problem: Problem) -> tuple[Rule, ...]:
 
 
 def _get_plain_rules(problem: Problem) -> tuple[Rule, ...]:
+    rules = _get_rules_by_door(problem)
+    if _has_only_on_top(problem):
+        return (rules[0], BOTTOM_RULE, *rules[1:])
+    return rules
+
+
+def _has_only_on_top(problem: Problem) -> bool:
+    return any(box.only_on_top is not None for box in problem.boxes)
+
+
+def _get_rules_by_door(problem: Problem) -> tuple[Rule, ...]:
     if not problem.has_doors:
         return RULES
     if problem.has_stops:  # the others leave few places for the first stops
@@ -324,6 +343,7 @@ class Builder:
         if any(box.max_load is not None for box in problem.all_boxes):
             self._check_cost += 0.25
         self._volumes = [box.volume for box in problem.boxes]
+        self._bottoms = _find_bottoms(problem)
         self._weights = [box.weight for box in problem.boxes]
         # For each axis, the different sides that each box can have along it.
         self._sides = [
@@ -537,6 +557,9 @@ class Builder:
             self._fill_by_stop(loading, left, rule, groups)
             return
 
+        if rule.first is First.BOTTOM:  # the groups may have to go above the others
+            self._fill_others(loading, left, rule, groups)
+
         # First the ones that go together, because they are the hardest to place.
         def get_importance(boxes: list[int]) -> tuple[int, list[int]]:
             volume = sum(self._volumes[n] * left[n] for n in boxes)
@@ -544,6 +567,13 @@ class Builder:
 
         for boxes in sorted(groups, key=get_importance, reverse=True):
             self._fill_group(loading, left, rule, boxes)
+        if rule.first is not First.BOTTOM:
+            self._fill_others(loading, left, rule, groups)
+
+    def _fill_others(
+        self, loading: Loading, left: list[int], rule: Rule, groups: list[list[int]]
+    ) -> None:
+        """Place the boxes that are not in these groups."""
         others = left[:]
         for boxes in groups:
             for n in boxes:
@@ -855,6 +885,8 @@ class Builder:
                 value = max(box.sizes[0])
             elif first is First.BASE:
                 value = max(size[0] * size[2] for size in box.sizes)
+            elif first is First.BOTTOM:
+                value = self._bottoms[number]
             else:
                 value = box.weight
             return self._change(value * SCALE, rule.noise), box.volume
@@ -910,6 +942,30 @@ class Builder:
         return best
 
 
+def _find_bottoms(problem: Problem) -> list[int]:
+    """Return, for each box, how many accept to be above it minus how many accept it.
+
+    It is never negative: a constant is added to all of them.
+    """
+    boxes = problem.boxes
+    if not _has_only_on_top(problem):
+        return [0] * len(boxes)
+    groups = Counter(box.group for box in boxes)
+    accepted = Counter(box.only_on_top for box in boxes if box.only_on_top is not None)
+    everywhere = len(boxes) - accepted.total()
+    accept = {
+        group: everywhere + sum(n for some, n in accepted.items() if group in some)
+        for group in groups
+    }
+
+    def count_above(box: Box) -> int:
+        if box.only_on_top is None:
+            return len(boxes)
+        return sum(groups[group] for group in box.only_on_top)
+
+    return [len(boxes) + count_above(box) - accept[box.group] for box in boxes]
+
+
 # The unplaced worth, the cost, the volume of the containers, and how even they are.
 _Rank = tuple[int, int, int, int]
 
@@ -921,6 +977,7 @@ class _Improvement:
 
     def __init__(self, problem: Problem, budget: Budget, rng: Random) -> None:
         self._problem = problem
+        self._firsts = tuple(First) if _has_only_on_top(problem) else FIRSTS
         self._rng = rng
         self._builder = Builder(problem, budget, rng)
         self._steps = 0
@@ -997,7 +1054,7 @@ class _Improvement:
             order,
             Fit.GAPS if random.random() < 0.05 else Fit.ROOM,
             (first, second, third),
-            random.choice(tuple(First)) if random.random() < 0.1 else None,
+            random.choice(self._firsts) if random.random() < 0.1 else None,
             random.random() < 0.5,
             random.choice((0, SCALE // 10, SCALE // 3)),
             random.choice((0, 0.03, 0.1)),
