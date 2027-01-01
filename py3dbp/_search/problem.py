@@ -14,7 +14,7 @@ The axes are (width, height, depth) and the height is vertical.
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 from itertools import islice
@@ -40,6 +40,8 @@ class Box:
     group: int | None  # only if there is a rule about it
     only_in: frozenset[str] | None  # the names of the containers
     stop: int  # where they go out: 0 if there are no stops
+    priority: int  # 0 is what matters most
+    worth: int  # see Problem.priorities
     items: tuple[int, ...]  # where they are in the list of the caller
 
     @property
@@ -140,7 +142,7 @@ Plan = tuple[Load, ...]
 class Score(NamedTuple):
     """How good a plan is. Lower is better, and the first field decides first."""
 
-    unplaced_volume: int
+    unplaced_worth: int
     cost: int
     container_volume: int  # only to choose among plans with the same cost
 
@@ -160,6 +162,37 @@ class Problem:
     min_support: Fraction
     length_unit: Fraction
     cost_unit: Fraction
+    # The volume of all the boxes of each priority, the most important first.
+    #
+    # The worth of some boxes is one number that compares their volumes of each
+    # priority, in order. It is like the number of seconds of some hours, minutes and
+    # seconds: one unit of a priority is worth more than all that matters less. With
+    # only one priority, the worth is the volume.
+    priorities: tuple[int, ...]
+
+    @property
+    def has_priorities(self) -> bool:
+        return len(self.priorities) > 1
+
+    @property
+    def worth(self) -> int:
+        """The worth of all the boxes."""
+        return sum(box.worth * box.count for box in self.boxes)
+
+    def join(self, volumes: Sequence[int]) -> int:
+        """Return the worth of a volume of each priority."""
+        worth = 0
+        for volume, most in zip(volumes, self.priorities, strict=True):
+            worth = worth * (most + 1) + volume
+        return worth
+
+    def split(self, worth: int) -> tuple[int, ...]:
+        """Return the volume of each priority. It is the opposite of join()."""
+        volumes = []
+        for most in reversed(self.priorities):
+            worth, volume = divmod(worth, most + 1)
+            volumes.append(volume)
+        return tuple(reversed(volumes))
 
     @property
     def volume(self) -> int:
@@ -203,9 +236,9 @@ class Problem:
 
     def score(self, plan: Plan) -> Score:
         used = [self.containers[load.container] for load in plan]
-        placed = sum(self.boxes[p.box].volume for load in plan for p in load.placed)
+        placed = sum(self.boxes[p.box].worth for load in plan for p in load.placed)
         return Score(
-            self.volume - placed,
+            self.worth - placed,
             sum(container.cost for container in used),
             sum(container.volume for container in used),
         )
@@ -240,7 +273,7 @@ def get_unit(values: Iterable[Fraction]) -> Fraction:
     return Fraction(gcd(*(int(value * denominator) for value in known)), denominator)
 
 
-# What makes two items the same: the values of a box, without volume and items.
+# What makes two items the same: the values of a box that come from one item.
 _Same = tuple[
     tuple[Size, ...],
     int,
@@ -248,6 +281,7 @@ _Same = tuple[
     Fraction | None,
     int | None,
     frozenset[str] | None,
+    int,
     int,
 ]
 
@@ -304,6 +338,9 @@ def make_problem(
         rivals[groups[one]] |= {groups[other]}
         rivals[groups[other]] |= {groups[one]}
     names = frozenset(bin.name for bin in bins)
+    given = {item.priority for item in items}
+    places = sorted(given, key=lambda value: (value is None, value or 0))
+    priorities = {value: n for n, value in enumerate(places)}
     needed = {name for item in items for name in item.only_in or ()}
     homes = {
         groups[name]: n
@@ -323,12 +360,17 @@ def make_problem(
             only_in = None if item.only_in is None else names.intersection(item.only_in)
             shape = tuple(sorted(sizes))
             stop = item.stop or 0
-            key = shape, weight, item.stackable, max_load, group, only_in, stop
+            priority = priorities.get(item.priority, 0)  # a fixed one can have another
+            key = (
+                *(shape, weight, item.stackable, max_load),
+                *(group, only_in, stop, priority),
+            )
             same.setdefault(key, []).append(n)
-        return tuple(
-            Box(key[0], prod(key[0][0]), *key[1:], tuple(numbers))
-            for key, numbers in same.items()
-        )
+        boxes = []
+        for key, numbers in same.items():
+            volume = prod(key[0][0])
+            boxes.append(Box(key[0], volume, *key[1:], volume, tuple(numbers)))
+        return tuple(boxes)
 
     fixed_boxes = join_equal([placement.item for placement in fixed])
     kinds = {n: kind for kind, box in enumerate(fixed_boxes) for n in box.items}
@@ -386,14 +428,20 @@ def make_problem(
     ]
     boxes = [b for b in join_equal(items) if any(holds(c, b) for c in containers)]
     for name in together:
-        given = sum(item.group == name for item in items)
+        members = sum(item.group == name for item in items)
         group = [box for box in boxes if box.group == groups[name]]
-        if sum(box.count for box in group) < given or not any(
+        if sum(box.count for box in group) < members or not any(
             _can_hold_all(container, group) for container in containers
         ):
             boxes = [box for box in boxes if box.group != groups[name]]
     containers = [c for c in containers if any(holds(c, box) for box in boxes)]
     available = sum(container.count for container in containers)
+
+    volumes = [0] * len(priorities)
+    for box in boxes:
+        volumes[box.priority] += box.volume * box.count
+    units = [prod(most + 1 for most in volumes[n + 1 :]) for n in range(len(volumes))]
+    boxes = [replace(box, worth=box.volume * units[box.priority]) for box in boxes]
 
     return Problem(
         boxes=tuple(boxes),
@@ -405,6 +453,7 @@ def make_problem(
         min_support=min_support,
         length_unit=length,
         cost_unit=price,
+        priorities=tuple(volumes),
     )
 
 

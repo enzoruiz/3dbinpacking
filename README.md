@@ -454,6 +454,28 @@ print(f"{len(result.bins[0].placements)} mugs in, {len(result.unplaced)} out")
 
 If you give it several boxes, it uses only the one where the most volume fits.
 
+### Say what goes in first
+
+When not everything fits, `priority` says what matters most. 1 goes first, then 2, and so on. The items without a priority go after all the others.
+
+```python
+medicine = Item("Medicine", 20, 20, 30, priority=1)
+food = Item("Food", 40, 30, 30, priority=2)
+toys = Item("Toys", 40, 40, 40)
+
+result = pack([toys] * 4 + [food] * 6 + [medicine] * 3, [Bin("Cart", 80, 60, 80)])
+print([item.name for item in result.unplaced])
+```
+
+```text
+['Toys', 'Toys', 'Toys']
+```
+
+- It is strict: it never leaves out volume of priority 1 to place more of the others. So the boxes can end up less full than without priorities.
+- An item that matters less can still be in when one that matters more is out, but only in room that the other cannot use.
+- The cost comes after all the priorities. Groups, stops and all the other rules are respected as always.
+- `result.priority_bounds` has the most volume of each priority that can be placed, the most important first.
+
 ### Know why an item has no place
 
 ```python
@@ -469,7 +491,7 @@ Sofa: it does not fit in any bin, even alone
 Mug: no room was found for it
 ```
 
-The last one says only that no room was found. With `result.is_optimal`, you know that no other packing places more.
+The last one says only that no room was found. With `result.is_optimal`, you know that no other packing is better.
 
 ### Look for a better result
 
@@ -545,7 +567,7 @@ The numbers are `Decimal`, because nothing is rounded: `0.1` is exactly one tent
 
 **Is it the best one?** `result.is_optimal` answers it:
 
-- `True`: it is proved that no other packing places more volume, or places the same for less cost.
+- `True`: it is proved that no other packing places more volume, or places the same for less cost. With priorities, the volume of each one counts in order.
 - `False`: it is not proved. It can still be the best one, and with many items it is often not possible to know.
 
 Without a proof, you still know how much better it could be. No packing places more than `result.volume_bound`, and none that places the same costs less than `result.cost_bound`. If your cost is 5 and the bound is 4, you can save 1 at most.

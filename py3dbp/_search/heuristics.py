@@ -68,6 +68,11 @@ class Rule:
     noise: int = 0  # how much the volumes are changed at random, up to SCALE
     skipped: float = 0  # how often a block is not even considered
     by_stop: bool = False  # the boxes of the last stop first, then the one before
+    by_priority: bool = False  # what matters most first, before groups and stops
+    # With by_priority: 0 places one priority after another. With more, the items that
+    # have a place are chosen first, up to this part of the room, and then placed as if
+    # they were all equal. Then the rest.
+    share: float = 0
 
 
 ORDERS = tuple(order for order in Order if order is not Order.DOOR)
@@ -140,8 +145,30 @@ def build_plans(problem: Problem, budget: Budget) -> Plan:
     return best
 
 
+# The shares to choose from. With stops, one priority after another is a bad order: what
+# goes out later would find its place closed.
+SHARES = (0, 0.95, 0.85)
+SHARES_WITH_STOPS = (0.95, 0.85, 0.7)
+
+
 def get_rules(problem: Problem) -> tuple[Rule, ...]:
     """Return the rules to try, the best ones first."""
+    rules = _get_plain_rules(problem)
+    if not problem.has_priorities:
+        return rules
+    # When everything fits, it is better to forget the priorities.
+    shares = SHARES_WITH_STOPS if problem.has_stops else SHARES
+    return tuple(
+        new
+        for n, rule in enumerate(rules)
+        for new in (
+            replace(rule, by_priority=True, share=shares[n % len(shares)]),
+            rule,
+        )
+    )
+
+
+def _get_plain_rules(problem: Problem) -> tuple[Rule, ...]:
     if not problem.has_doors:
         return RULES
     if problem.has_stops:  # the others leave few places for the first stops
@@ -158,7 +185,7 @@ def improve(
 ) -> Plan:
     """Take a part of the plan out and fill it again, until the budget ends.
 
-    It also ends when the unplaced volume and the cost are as good as the target. It
+    It also ends when the unplaced worth and the cost are as good as the target. It
     never returns a worse plan.
     """
     score = problem.score(plan)
@@ -282,6 +309,12 @@ class Builder:
             if box.group in problem.together:
                 members.setdefault(box.group, []).append(n)
         self._together = list(members.values())
+        # When each box goes in: a group that goes together has its best priority.
+        self._turns = [box.priority for box in problem.boxes]
+        for numbers in self._together:
+            first = min(self._turns[n] for n in numbers)
+            for n in numbers:
+                self._turns[n] = first
         # The units of each step come from measuring it. If they are not right the
         # results are still correct, but the time without a limit is not as expected.
         # What it costs to compare a new box with one that is already placed.
@@ -355,7 +388,7 @@ class Builder:
                 volume = loading.used_volume
                 cost = self.problem.containers[number].cost
                 if not by_cost:
-                    value = Fraction(volume), volume
+                    value = Fraction(self._get_worth(loading)), volume
                 elif cost:
                     value = Fraction(volume, cost), volume
                 else:  # free, so better than any other
@@ -375,8 +408,74 @@ class Builder:
 
         The answer is another loading when some had to go out again, for their weight.
         """
-        self._fill_all(loading, left, rule)
+        if rule.by_priority and self.problem.has_priorities:
+            loading = self._fill_by_priority(loading, left, rule)
+        else:
+            self._fill_all(loading, left, rule)
         return self.balance(loading, left)
+
+    def _get_worth(self, loading: Loading) -> int:
+        if not self.problem.has_priorities:
+            return loading.used_volume
+        boxes = self.problem.boxes
+        return sum(boxes[block.box].worth * block.boxes for block in loading.blocks)
+
+    def _fill_by_priority(
+        self, loading: Loading, left: list[int], rule: Rule
+    ) -> Loading:
+        """Place first what matters most."""
+        for part in self._find_parts(loading, left, rule.share):
+            if rule.by_stop and loading.blocks:
+                # The stops before have closed room that this part can use.
+                loading = self.refill(loading.container, loading.blocks, left)
+            before = part[:]
+            self._fill_all(loading, part, rule)
+            for n, count in enumerate(before):
+                left[n] -= count - part[n]
+        return loading
+
+    def _find_parts(
+        self, loading: Loading, left: list[int], share: float
+    ) -> list[list[int]]:
+        """Return the boxes that are left in parts, the first one to place first."""
+        self.spend(len(left))
+        turns = self._turns
+        if not share:
+            return [
+                [n if turn == now else 0 for n, turn in zip(left, turns, strict=True)]
+                for now in sorted({t for t, n in zip(turns, left, strict=True) if n})
+            ]
+
+        container = self.problem.containers[loading.container]
+        room = int((container.volume - loading.used_volume) * share)
+        weight = loading.weight_left
+        units = [numbers for numbers in self._together if left[numbers[0]]]
+        grouped = {n for numbers in units for n in numbers}
+        units += [[n] for n, count in enumerate(left) if count and n not in grouped]
+        units.sort(key=lambda numbers: turns[numbers[0]])
+        chosen = [0] * len(left)
+        for numbers in units:
+            volume = sum(self._volumes[n] * left[n] for n in numbers)
+            heavy = sum(self._weights[n] * left[n] for n in numbers)
+            if not all(loading.accepts(n) for n in numbers):
+                continue
+            if volume <= room and (weight is None or heavy <= weight):
+                counts = [left[n] for n in numbers]
+            elif len(numbers) == 1 and numbers[0] not in grouped:
+                n = numbers[0]
+                count = min(left[n], room // self._volumes[n])
+                if weight is not None and self._weights[n]:
+                    count = min(count, weight // self._weights[n])
+                counts = [count]
+            else:
+                continue
+            for n, count in zip(numbers, counts, strict=True):
+                chosen[n] = count
+                room -= self._volumes[n] * count
+                if weight is not None:
+                    weight -= self._weights[n] * count
+        rest = [n - count for n, count in zip(left, chosen, strict=True)]
+        return [part for part in (chosen, rest) if any(part)]
 
     def balance(self, loading: Loading, left: list[int]) -> Loading:
         """Move the boxes to follow the limits on where the weight is.
@@ -572,7 +671,9 @@ class Builder:
             order = itemgetter(*_get_axes(rule.order, loading.door), 3, 4, 5)
 
         # Where nothing fits now. With physics a new box can change that, and with
-        # stops the other boxes come later.
+        # stops or priorities the other boxes come later.
+        has_more = rule.by_stop or rule.by_priority
+        keeps_refused = self._has_rules or has_more
         refused: list[Space] = []
         while loading.spaces and options:
             space = min(loading.spaces, key=order)
@@ -580,7 +681,7 @@ class Builder:
             block = self._find_block(loading, space, options, left, rule, reach)
             if block is None:
                 loading.spaces.remove(space)
-                if self._has_rules:
+                if keeps_refused:
                     refused.append(space)
                 continue
 
@@ -602,7 +703,7 @@ class Builder:
                 ]
             elif not left[block.box]:
                 options = [option for option in options if left[option[1]]]
-        if rule.by_stop:
+        if has_more:
             loading.spaces += refused
 
     def _find_block(
@@ -810,7 +911,7 @@ class Builder:
         return best
 
 
-# The unplaced volume, the cost, the volume of the containers, and how even they are.
+# The unplaced worth, the cost, the volume of the containers, and how even they are.
 _Rank = tuple[int, int, int, int]
 
 
@@ -872,7 +973,7 @@ class _Improvement:
             volume, weight = self._get_use(loading)
             uneven += volume**2 + weight**2
         return (
-            sum(box.volume * n for box, n in zip(boxes, left, strict=True)),
+            sum(box.worth * n for box, n in zip(boxes, left, strict=True)),
             sum(container.cost for container in containers),
             sum(container.volume for container in containers),
             -uneven,
@@ -902,6 +1003,12 @@ class _Improvement:
             random.choice((0, SCALE // 10, SCALE // 3)),
             random.choice((0, 0.03, 0.1)),
         )
+        if self._problem.has_priorities:
+            often = 0.7 if any(self._left) else 0.1
+            shares = SHARES_WITH_STOPS if self._problem.has_stops else SHARES
+            rule = replace(
+                rule, by_priority=random.random() < often, share=random.choice(shares)
+            )
         if not self._problem.has_doors:
             return rule
         often = 0.95 if self._problem.has_stops else 0.5

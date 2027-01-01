@@ -5,13 +5,14 @@ boxes are drawn in unit cells, so there are no formulas to get wrong.
 """
 
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from copy import copy
 from decimal import Decimal
 from fractions import Fraction
 from functools import cache, lru_cache
 from itertools import permutations, product
 from random import Random
+from typing import Any
 
 from py3dbp.models import (
     UPRIGHT_ROTATIONS,
@@ -140,8 +141,12 @@ def solve(
     min_support: Fraction = Fraction(0),
     apart: Sequence[Sequence[str]] = (),
     together: Sequence[str] = (),
-) -> dict[int, int]:
-    """Return the lowest cost for each volume that can be placed."""
+    measure: Callable[[list[Item]], Any] | None = None,
+) -> dict[Any, int]:
+    """Return the lowest cost for each volume that can be placed.
+
+    measure can give something else to tell plans apart, from the placed items.
+    """
 
     @cache
     def fits(numbers: tuple[int, ...], bin: Bin) -> bool:
@@ -192,7 +197,7 @@ def solve(
             return can_fill_by_the_door(chosen, bin, taken, zones)
         return can_fill(chosen, size, taken + zones)
 
-    lowest: dict[int, int] = {}
+    lowest: dict[Any, int] = {}
     # Each item goes to one of the bins, or stays out (None).
     for choice in product((None, *range(len(bins))), repeat=len(items)):
         used = set(choice) - {None}
@@ -200,11 +205,8 @@ def solve(
             continue
         if not follows_groups(items, bins, choice, apart, together):
             continue
-        volume = sum(
-            int(item.volume)
-            for item, n in zip(items, choice, strict=True)
-            if n is not None
-        )
+        placed = [i for i, n in zip(items, choice, strict=True) if n is not None]
+        volume = measure(placed) if measure else sum(int(i.volume) for i in placed)
         cost = sum(int(bins[n].cost) for n in used)
         if volume in lowest and lowest[volume] <= cost:
             continue

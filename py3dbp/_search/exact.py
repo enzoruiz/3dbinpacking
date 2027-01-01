@@ -1,8 +1,9 @@
 """The exhaustive search: it looks for a better plan and proves that there is none.
 
-It goes through the sets of boxes from the most volume to the least, and for each volume
-through the sets of containers from the cheapest. The first plan that it finds is the
-best one, if everything before it was impossible for sure.
+It goes through the sets of boxes from the most worth to the least, and for each worth
+through the sets of containers from the cheapest. The worth is the volume, unless there
+are priorities: see Problem. The first plan that it finds is the best one, if everything
+before it was impossible for sure.
 
 Impossible always means without physical rules, without looking for an order to load and
 without limits on where the weight is, and then it is also impossible with them. When
@@ -34,6 +35,9 @@ MOST_BOXES = 40
 # packings already looked at. Each one takes some 30 bytes, so this is about 100 MB.
 # When it is not enough the search stops, like when the budget runs out.
 MOST_KEPT = 3_000_000
+
+# What it costs to find the lowest cost of a set of boxes, in units of the budget.
+COST_OF_BOUND = 50
 
 # How many packings of the same boxes to check when they break the physical rules.
 MOST_ATTEMPTS = 20
@@ -74,6 +78,17 @@ class _Search:
 
         self.rooms = get_rooms(problem)
         self.capacities = get_capacities(problem, self.rooms)
+        most = sorted(
+            (
+                capacity
+                for capacity, container in zip(
+                    self.capacities, problem.containers, strict=True
+                )
+                for _ in container.bins
+            ),
+            reverse=True,
+        )
+        self.most_volume = sum(most[: problem.max_containers])
         boxes = problem.boxes
         self.order = sorted(range(len(boxes)), key=lambda n: (-boxes[n].volume, n))
 
@@ -94,7 +109,7 @@ class _Search:
 
     def _measure_plan(self) -> None:
         score = self.problem.score(self.plan)
-        self.volume = self.problem.volume - score.unplaced_volume
+        self.worth = self.problem.worth - score.unplaced_worth
         self.cost = score.cost
 
     def _keep(self, numbers: int) -> None:
@@ -111,31 +126,31 @@ class _Search:
         self.packable[place, boxes] = True
         self.packings[place, content] = load._replace(placed=tuple(placed))
 
-    # Volume
+    # Worth
 
     def run(self) -> None:
-        is_proved = True  # nothing has more volume than the sets that are left
-        for volume, box_sets in self._get_levels():
-            if self.bounds == (self.volume, self.cost):
+        is_proved = True  # nothing is worth more than the sets that are left
+        for worth, box_sets in self._get_levels():
+            if self.bounds == (self.worth, self.cost):
                 return
-            if volume > self.bounds.volume:
+            if worth > self.bounds.worth:
                 continue
             if is_proved:
-                self.bounds = self.bounds._replace(volume=volume)
-            is_impossible = self._search_level(volume, box_sets, is_proved)
-            if self.volume >= volume:
+                self.bounds = self.bounds._replace(worth=worth)
+            is_impossible = self._search_level(worth, box_sets, is_proved)
+            if self.worth >= worth:
                 return
             is_proved = is_proved and is_impossible
 
     def _get_levels(self) -> Iterator[tuple[int, list[Counts]]]:
-        """Yield all the sets of boxes with the same volume, from the most volume."""
+        """Yield all the sets of boxes with the same worth, from the most."""
         boxes = self.problem.boxes
         everything = tuple(box.count for box in boxes)
-        total = self.problem.volume
+        total = self.problem.worth
         level: list[Counts] = []
         level_left_out = 0
 
-        limits = [(box.volume, box.count) for box in boxes]
+        limits = [(box.worth, box.count) for box in boxes]
         for left_out, _, counts in self._get_sets(limits, sum(everything)):
             if left_out > level_left_out:
                 yield total - level_left_out, level
@@ -189,32 +204,37 @@ class _Search:
     # Cost
 
     def _search_level(
-        self, volume: int, box_sets: list[Counts], is_proved: bool
+        self, worth: int, box_sets: list[Counts], is_proved: bool
     ) -> bool:
-        """Look for the cheapest plan with this volume.
+        """Look for the cheapest plan with this worth.
 
         Return True if there is none for sure. is_proved tells if there is none for sure
-        with more volume, and so if a proof about this volume is about all the plans.
+        with more, and so if a proof about this worth is about all the plans.
         """
         problem = self.problem
         available = tuple(container.count for container in problem.containers)
-        if volume > self.volume and problem.max_containers == sum(available):
+        if worth > self.worth and problem.max_containers == sum(available):
             box_sets = self._try_everything(box_sets, available)
             if not box_sets:
                 return True
 
-        lowest = get_lowest_cost(problem, self.rooms, self.capacities, volume)
+        placed = problem.split(worth)
+        if problem.has_priorities:  # each worth can have only one set of boxes
+            if sum(placed) > self.most_volume:
+                return True
+            self.budget.spend(COST_OF_BOUND)
+        lowest = get_lowest_cost(problem, self.rooms, self.capacities, placed)
         is_certain = True
-        if self.volume == volume:
+        if self.worth == worth:
             self._claim(lowest)
 
         kinds = [(container.cost, container.count) for container in problem.containers]
         for cost, _, counts in self._get_sets(kinds, problem.max_containers):
-            if self.volume == volume and cost >= self.cost:
+            if self.worth == worth and cost >= self.cost:
                 break
             if cost < lowest:
                 continue
-            if self.volume == volume and is_proved and is_certain:
+            if self.worth == worth and is_proved and is_certain:
                 self._claim(cost)  # all the cheaper ones are impossible
             for box_set in box_sets:
                 plan, is_impossible = self._share_out(box_set, counts)
@@ -224,9 +244,9 @@ class _Search:
                     break
                 is_certain = is_certain and is_impossible
 
-        if self.volume == volume and is_proved and is_certain:
+        if self.worth == worth and is_proved and is_certain:
             self._claim(self.cost)
-        return is_certain and self.volume != volume
+        return is_certain and self.worth != worth
 
     def _try_everything(
         self, box_sets: list[Counts], available: Counts
@@ -247,11 +267,15 @@ class _Search:
         return possible
 
     def _accept(self, plan: Plan) -> None:
+        before = self.worth
         self.plan = plan
         self._measure_plan()
+        if self.problem.has_priorities and self.worth != before:
+            # It can have less volume than the one before, and cost less.
+            self.bounds = self.bounds._replace(cost=0)
 
     def _claim(self, cost: int) -> None:
-        """No plan with the volume of the best one, or more, costs less than this."""
+        """No plan that is worth as much as the best one costs less than this."""
         if cost > self.bounds.cost:
             self.bounds = self.bounds._replace(cost=cost)
 

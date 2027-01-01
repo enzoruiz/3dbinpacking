@@ -590,10 +590,10 @@ def compare_with_brute_force(seed):
     if problem.boxes:
         plan, bounds = search(problem, (), get_bounds(problem, 0), Budget(inf))
         score = problem.score(plan)
-        volume = (problem.volume - score.unplaced_volume) * problem.length_unit**3
+        volume = (problem.worth - score.unplaced_worth) * problem.length_unit**3
         cost = score.cost * problem.cost_unit
         assert volume <= best[0], seed
-        assert bounds.volume * problem.length_unit**3 >= best[0], seed
+        assert bounds.worth * problem.length_unit**3 >= best[0], seed
         lowest = min(c for v, c in costs.items() if v >= volume)
         assert bounds.cost * problem.cost_unit <= lowest <= cost, seed
 

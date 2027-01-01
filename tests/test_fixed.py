@@ -166,8 +166,8 @@ def test_it_agrees_with_brute_force(start, with_shelves, with_rules):
         problem = make_problem(items, bins, goal, support)
         if problem.boxes:
             plan, bounds = search(problem, (), get_bounds(problem, 0), Budget(inf))
-            volume = problem.volume - problem.score(plan).unplaced_volume
-            assert bounds.volume * problem.length_unit**3 >= best[0], seed
+            volume = problem.worth - problem.score(plan).unplaced_worth
+            assert bounds.worth * problem.length_unit**3 >= best[0], seed
             limits = [
                 level.max_weight for c in problem.containers for level in c.levels
             ]

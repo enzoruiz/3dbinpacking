@@ -578,16 +578,22 @@ class _Side:
         gains = []
         for n, p in enumerate(placed):
             left = _find_excess(*without(n))
-            volume = boxes[p.box].volume
-            gains.append(
-                (left > 0, volume if left <= 0 else 0, left - excess, volume, n)
-            )
+            worth = boxes[p.box].worth
+            gains.append((left > 0, worth if left <= 0 else 0, left - excess, n))
         best = min(gains)
         if not best[0]:
             return [best[-1]]
 
-        # None is enough alone: first the ones that help more for their volume.
-        order = sorted(gains, key=lambda gain: (gain[2] / gain[3], gain[-1]))
+        # None is enough alone: first the ones that help more for their volume,
+        # from what matters least.
+        def get_importance(
+            gain: tuple[bool, int, float, int],
+        ) -> tuple[int, float, int]:
+            *_, change, n = gain
+            box = boxes[placed[n].box]
+            return -box.priority, change / box.volume, n
+
+        order = sorted(gains, key=get_importance)
         out: list[int] = []
         for *_, n in order[:-1]:
             new = without(n)
