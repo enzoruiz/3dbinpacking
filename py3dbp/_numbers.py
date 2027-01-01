@@ -61,6 +61,14 @@ def add(*numbers: Decimal) -> Decimal:
     return total
 
 
+def get_priority_order(priority: int | None) -> tuple[bool, int]:
+    """Return a key to sort priorities: the most important first, and None last.
+
+    priority_bounds has this order too.
+    """
+    return priority is None, priority or 0
+
+
 def from_fraction(value: Fraction) -> Decimal:
     """Return a fraction that has a finite decimal form, without extra zeros."""
     return _EXACT.divide(Decimal(value.numerator), Decimal(value.denominator))

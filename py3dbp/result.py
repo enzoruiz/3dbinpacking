@@ -8,7 +8,7 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Any
 
-from ._numbers import add, from_fraction
+from ._numbers import add, from_fraction, get_priority_order
 from ._spaces import Space as Region
 from ._spaces import cut
 from .models import (
@@ -246,7 +246,7 @@ class PackingResult:
                 volumes[p.item.priority] = add(
                     volumes.get(p.item.priority, Decimal(0)), p.item.volume
                 )
-        order = sorted(volumes, key=lambda value: (value is None, value or 0))
+        order = sorted(volumes, key=get_priority_order)
         return tuple(volumes[value] for value in order)
 
     @property

@@ -70,9 +70,9 @@ class Rule:
     by_stop: bool = False  # the boxes of the last stop first, then the one before
     by_priority: bool = False  # what matters most first, before groups and stops
     # With by_priority: 0 places one priority after another. With more, the items that
-    # have a place are chosen first, up to this part of the room, and then placed as if
+    # have a place are chosen first, up to this % of the room, and then placed as if
     # they were all equal. Then the rest.
-    share: float = 0
+    share: int = 0
 
 
 ORDERS = tuple(order for order in Order if order is not Order.DOOR)
@@ -147,8 +147,8 @@ def build_plans(problem: Problem, budget: Budget) -> Plan:
 
 # The shares to choose from. With stops, one priority after another is a bad order: what
 # goes out later would find its place closed.
-SHARES = (0, 0.95, 0.85)
-SHARES_WITH_STOPS = (0.95, 0.85, 0.7)
+SHARES = (0, 95, 85)
+SHARES_WITH_STOPS = (95, 85, 70)
 
 
 def get_rules(problem: Problem) -> tuple[Rule, ...]:
@@ -435,7 +435,7 @@ class Builder:
         return loading
 
     def _find_parts(
-        self, loading: Loading, left: list[int], share: float
+        self, loading: Loading, left: list[int], share: int
     ) -> list[list[int]]:
         """Return the boxes that are left in parts, the first one to place first."""
         self.spend(len(left))
@@ -447,7 +447,7 @@ class Builder:
             ]
 
         container = self.problem.containers[loading.container]
-        room = int((container.volume - loading.used_volume) * share)
+        room = (container.volume - loading.used_volume) * share // 100
         weight = loading.weight_left
         units = [numbers for numbers in self._together if left[numbers[0]]]
         grouped = {n for numbers in units for n in numbers}
@@ -671,9 +671,8 @@ class Builder:
             order = itemgetter(*_get_axes(rule.order, loading.door), 3, 4, 5)
 
         # Where nothing fits now. With physics a new box can change that, and with
-        # stops or priorities the other boxes come later.
-        has_more = rule.by_stop or rule.by_priority
-        keeps_refused = self._has_rules or has_more
+        # stops (which are physics too) or priorities the other boxes come later.
+        keeps_refused = self._has_rules or rule.by_priority
         refused: list[Space] = []
         while loading.spaces and options:
             space = min(loading.spaces, key=order)
@@ -703,7 +702,7 @@ class Builder:
                 ]
             elif not left[block.box]:
                 options = [option for option in options if left[option[1]]]
-        if has_more:
+        if rule.by_stop or rule.by_priority:
             loading.spaces += refused
 
     def _find_block(

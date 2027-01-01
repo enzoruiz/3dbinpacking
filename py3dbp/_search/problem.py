@@ -21,6 +21,7 @@ from itertools import islice
 from math import gcd, lcm, prod
 from typing import NamedTuple
 
+from .._numbers import get_priority_order
 from .._spaces import Space, cut, subtract
 from ..models import Bin, Door, Goal, Item
 from .doors import get_shadow
@@ -339,7 +340,7 @@ def make_problem(
         rivals[groups[other]] |= {groups[one]}
     names = frozenset(bin.name for bin in bins)
     given = {item.priority for item in items}
-    places = sorted(given, key=lambda value: (value is None, value or 0))
+    places = sorted(given, key=get_priority_order)
     priorities = {value: n for n, value in enumerate(places)}
     needed = {name for item in items for name in item.only_in or ()}
     homes = {

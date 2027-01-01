@@ -474,7 +474,7 @@ print([item.name for item in result.unplaced])
 - It is strict: it never leaves out volume of priority 1 to place more of the others. So the boxes can end up less full than without priorities.
 - An item that matters less can still be in when one that matters more is out, but only in room that the other cannot use.
 - The cost comes after all the priorities. Groups, stops and all the other rules are respected as always.
-- `result.priority_bounds` has the most volume of each priority that can be placed, the most important first.
+- `result.priority_bounds` has a number for each priority, the most important first. It is the most volume of it that can be placed with what this result places of the ones before.
 
 ### Know why an item has no place
 

@@ -219,9 +219,10 @@ class _Search:
                 return True
 
         placed = problem.split(worth)
-        if problem.has_priorities:  # each worth can have only one set of boxes
+        if problem.has_priorities:
             if sum(placed) > self.most_volume:
                 return True
+            # There can be as many worths as sets of boxes, so this has a price.
             self.budget.spend(COST_OF_BOUND)
         lowest = get_lowest_cost(problem, self.rooms, self.capacities, placed)
         is_certain = True

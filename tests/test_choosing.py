@@ -494,7 +494,7 @@ def test_the_check_finds_a_size_without_use_or_repeated():
 def test_a_wrong_choice_is_never_returned(monkeypatch):
     def solve_badly(*_):
         both = tuple(Placed(0, 0, 0, 0, 1, 1, 1) for _ in range(2))
-        return (Load(0, both),), Bounds(volume=2, cost=1)
+        return (Load(0, both),), Bounds(worth=2, cost=1)
 
     monkeypatch.setattr("py3dbp.packing.solve", solve_badly)
     with pytest.raises(PackingError, match="order 0: .* overlaps"):

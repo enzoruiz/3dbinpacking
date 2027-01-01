@@ -16,6 +16,11 @@ from brute_force import (
 )
 
 from py3dbp import Bin, Door, Goal, Item, Placement, Rotation, choose_bins, pack
+from py3dbp._search import solver
+from py3dbp._search.bounds import get_bounds
+from py3dbp._search.budget import Budget
+from py3dbp._search.exact import search
+from py3dbp._search.problem import Load, Placed, make_problem
 
 
 def slab(name, height, priority=None, **options):
@@ -144,6 +149,27 @@ def test_an_important_item_that_fits_nowhere():
     assert result.is_optimal
 
 
+def test_nothing_fits_anywhere():
+    items = [slab("a", 11, 1), slab("b", 12, 2), slab("c", 13)]
+    for bins in ([box(10)], []):
+        result = pack(items, bins)
+        assert len(result.unplaced) == 3
+        assert result.priority_bounds == (0, 0, 0)
+        assert result.volume_bound == 0
+        assert result.is_optimal
+
+
+def test_sizes_that_are_too_large_for_a_float():
+    large, small = Decimal("1e80"), Decimal("1e-25")
+    items = [
+        Item("one", large, large, large, priority=1),
+        Item("none", large, large, large),
+        Item("small", small, small, small),
+    ]
+    result = pack(items * 2, [Bin("bin", large, large, large * 2)])
+    assert names(result)[:2] == ["one", "one"]
+
+
 def test_no_items():
     assert pack([], [box(10)]).priority_bounds == ()
 
@@ -201,6 +227,37 @@ def test_choose_bins_proves_the_same_with_priorities():
         answers.append((choice.bins, choice.cost, choice.is_optimal))
     assert answers[0] == answers[1]
     assert answers[0][2]
+
+
+# A better plan can have less volume, and so cost less than what was proved before
+
+
+def start_with_the_large_bin():
+    """Return a problem, and a plan with priority 2 in the large bin."""
+    bins = [box(6, "small", cost=1), box(10, "large", cost=5)]
+    items = [slab("one", 6, 1), slab("two", 10, 2)]
+    problem = make_problem(items, bins, Goal.FILL_BIN)
+    size = problem.boxes[1].sizes[0]
+    return problem, (Load(1, (Placed(1, 0, 0, 0, *size),)),)
+
+
+def test_a_better_plan_can_cost_less_in_the_exact_search():
+    problem, plan = start_with_the_large_bin()
+    placed = problem.worth - problem.score(plan).unplaced_worth
+    bounds = get_bounds(problem, placed)
+    assert bounds.cost == problem.score(plan).cost
+    plan, bounds = search(problem, plan, bounds, Budget(100_000))
+    assert [load.container for load in plan] == [0]
+    assert bounds.cost == problem.score(plan).cost
+
+
+def test_a_better_plan_can_cost_less_after_improving(monkeypatch):
+    problem, plan = start_with_the_large_bin()
+    monkeypatch.setattr(solver, "build_plans", lambda *_: plan)
+    monkeypatch.setattr(solver, "PROOF_UNITS", 0)
+    better, bounds = solver.solve(problem)
+    assert [load.container for load in better] == [0]
+    assert bounds.cost == problem.score(better).cost
 
 
 # The check and the plain values

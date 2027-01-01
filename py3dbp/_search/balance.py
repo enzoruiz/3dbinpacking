@@ -586,14 +586,14 @@ class _Side:
 
         # None is enough alone: first the ones that help more for their volume,
         # from what matters least.
-        def get_importance(
+        def get_turn_to_go_out(
             gain: tuple[bool, int, float, int],
         ) -> tuple[int, float, int]:
             *_, change, n = gain
             box = boxes[placed[n].box]
             return -box.priority, change / box.volume, n
 
-        order = sorted(gains, key=get_importance)
+        order = sorted(gains, key=get_turn_to_go_out)
         out: list[int] = []
         for *_, n in order[:-1]:
             new = without(n)
