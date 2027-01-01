@@ -36,7 +36,7 @@ def solve(
     start = monotonic()
     end = deadline if time_limit is None else start + time_limit
     plan = build_plans(problem, Budget(BUILD_UNITS * effort, end))
-    bounds = get_bounds(problem, _get_placed_volume(problem, plan))
+    bounds = get_bounds(problem, _get_placed_worth(problem, plan))
     rounds = [(Budget(PROOF_UNITS * effort, end), Budget(IMPROVE_UNITS * effort, end))]
     if time_limit is not None:
         middle = start + time_limit / 2
@@ -46,23 +46,40 @@ def solve(
         if not _is_proved(problem, plan, bounds):
             plan, bounds = search(problem, plan, bounds, proof)
         if not _is_proved(problem, plan, bounds):
-            target = (problem.volume - bounds.volume, bounds.cost)
-            plan = improve(problem, plan, rest, Random(number), target)
-            bounds = _join(
-                bounds, get_bounds(problem, _get_placed_volume(problem, plan))
+            target = (
+                problem.worth - bounds.worth,
+                _get_target_cost(problem, plan, bounds),
             )
+            before = _get_placed_worth(problem, plan)
+            plan = improve(problem, plan, rest, Random(number), target)
+            after = _get_placed_worth(problem, plan)
+            bounds = _join(problem, bounds, get_bounds(problem, after), before == after)
     return plan, bounds
 
 
-def _join(one: Bounds, other: Bounds) -> Bounds:
-    """What was proved still holds for a plan that places more: it places enough."""
-    return Bounds(min(one.volume, other.volume), max(one.cost, other.cost))
+def _join(problem: Problem, old: Bounds, new: Bounds, is_same_worth: bool) -> Bounds:
+    """Put together what was proved for two plans, the second one as good or better.
+
+    With only one priority, a better plan places more volume, and the old bound of the
+    cost is also for it. With more, it can place less in all.
+    """
+    cost = new.cost
+    if is_same_worth or not problem.has_priorities:
+        cost = max(old.cost, cost)
+    return Bounds(min(old.worth, new.worth), cost)
 
 
-def _get_placed_volume(problem: Problem, plan: Plan) -> int:
-    return problem.volume - problem.score(plan).unplaced_volume
+def _get_target_cost(problem: Problem, plan: Plan, bounds: Bounds) -> int:
+    """Return a cost that is good enough to stop, for a plan with the best worth."""
+    if problem.has_priorities and _get_placed_worth(problem, plan) < bounds.worth:
+        return 0  # nothing is known about the cost of a better plan
+    return bounds.cost
+
+
+def _get_placed_worth(problem: Problem, plan: Plan) -> int:
+    return problem.worth - problem.score(plan).unplaced_worth
 
 
 def _is_proved(problem: Problem, plan: Plan, bounds: Bounds) -> bool:
-    unplaced_volume, cost, _ = problem.score(plan)
-    return problem.volume - unplaced_volume == bounds.volume and cost == bounds.cost
+    cost = problem.score(plan).cost
+    return bounds == (_get_placed_worth(problem, plan), cost)

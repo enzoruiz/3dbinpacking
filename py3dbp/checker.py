@@ -60,8 +60,33 @@ def find_problems(result: PackingResult) -> list[str]:
         problems.append(
             f"it places more volume than its bound of {result.volume_bound:f}"
         )
+    problems += _check_priorities(result)
 
     return problems
+
+
+def _check_priorities(result: PackingResult) -> Iterator[str]:
+    """Yield the priorities with more volume than their bound."""
+    given = {item.priority for item in result.items}
+    priorities: list[int | None] = [*sorted(given - {None})]  # type: ignore[type-var]
+    if None in given:
+        priorities.append(None)
+    bounds = result.priority_bounds
+    if len(bounds) != len(priorities) and (bounds or len(priorities) > 1):
+        yield f"it has {len(bounds)} priority bounds for {len(priorities)} priorities"
+        return
+    for priority, bound in zip(priorities, bounds, strict=False):
+        placed = sum(
+            Fraction(p.item.volume)
+            for packed in result.bins
+            for p in packed.placements
+            if p.item.priority == priority
+        )
+        if placed > Fraction(bound):
+            which = (
+                "without priority" if priority is None else f"of priority {priority}"
+            )
+            yield f"it places more volume {which} than its bound of {bound:f}"
 
 
 def find_bin_problems(

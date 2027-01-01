@@ -7,6 +7,7 @@ from time import monotonic
 from typing import NamedTuple
 
 from ._numbers import Number, from_fraction, not_negative, positive
+from ._search.bounds import get_volume_bounds
 from ._search.doors import find_order, turn
 from ._search.evening import even_out
 from ._search.problem import Load, Placed, Plan, Problem, make_problem
@@ -45,6 +46,8 @@ def pack(
 
     together has groups whose items go all in the same bin. If they do not fit, all of
     them are left out.
+
+    When not everything fits, the items with the best priority go in first: see Item.
 
     With even_weight, the used bins weigh as much alike as it can make them, with the
     same bins, the same cost and the same items in them. It does not prove that nothing
@@ -144,6 +147,11 @@ def pack_unchecked(
     if even_weight:
         plan = even_out(problem, plan, end)
 
+    volume_bound, priority_bounds = get_volume_bounds(
+        problem, problem.worth - problem.score(plan).unplaced_worth, bounds
+    )
+    volume_unit = problem.length_unit**3
+
     packed, unplaced = _read_plan(problem, plan, items, bins)
     return PackingResult(
         items=items,
@@ -153,9 +161,10 @@ def pack_unchecked(
         goal=goal,
         min_support=support,
         cost_bound=from_fraction(bounds.cost * problem.cost_unit),
-        volume_bound=from_fraction(bounds.volume * problem.length_unit**3),
+        volume_bound=from_fraction(volume_bound * volume_unit),
         apart=pairs,
         together=groups,
+        priority_bounds=tuple(from_fraction(n * volume_unit) for n in priority_bounds),
     )
 
 

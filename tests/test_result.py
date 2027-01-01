@@ -197,6 +197,7 @@ def test_to_dict_gives_plain_values():
         "cost_bound": 1.0,
         "placed_volume": 1.0,
         "volume_bound": 1.0,
+        "priority_bounds": [],
         "bins": [
             {
                 "name": "bin",
@@ -231,6 +232,7 @@ def test_to_dict_gives_plain_values():
                             "group": None,
                             "only_in": None,
                             "stop": None,
+                            "priority": None,
                         },
                         "position": [0.1, 0.0, 0.0],
                         "rotation": "HWD",
@@ -252,6 +254,7 @@ def test_to_dict_gives_plain_values():
                 "group": None,
                 "only_in": None,
                 "stop": None,
+                "priority": None,
                 "reason": "DOES_NOT_FIT",
             }
         ],

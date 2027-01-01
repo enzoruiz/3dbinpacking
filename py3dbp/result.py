@@ -8,7 +8,7 @@ from fractions import Fraction
 from math import lcm
 from typing import TYPE_CHECKING, Any
 
-from ._numbers import add, from_fraction
+from ._numbers import add, from_fraction, get_priority_order
 from ._spaces import Space as Region
 from ._spaces import cut
 from .models import (
@@ -185,8 +185,12 @@ class PackedBin:
 class PackingResult:
     """The whole answer, with what is needed to check it.
 
-    cost_bound: no packing that places at least this volume costs less.
-    volume_bound: no packing places more volume.
+    volume_bound: no packing places more volume, whatever the priority of the items.
+    cost_bound: no packing that places this volume of each priority costs less. If all
+    the items have the same priority, none that places more costs less either.
+    priority_bounds: one number for each priority of the items, the most important one
+    first. No packing places more volume of it, when it places as much as this one of
+    all that matters more.
     """
 
     items: tuple[Item, ...]
@@ -199,6 +203,7 @@ class PackingResult:
     volume_bound: Decimal
     apart: tuple[tuple[str, str], ...] = ()
     together: tuple[str, ...] = ()
+    priority_bounds: tuple[Decimal, ...] = ()
 
     @property
     def bins_used(self) -> int:
@@ -221,8 +226,28 @@ class PackingResult:
 
     @property
     def is_optimal(self) -> bool:
-        """Tell if it is proved that no packing is better, in volume and in cost."""
-        return self.placed_volume == self.volume_bound and self.cost == self.cost_bound
+        """Tell if it is proved that no packing is better, in volume and in cost.
+
+        If the items have different priorities, the volume of each one counts in order.
+        """
+        if self.cost != self.cost_bound:
+            return False
+        placed = self._placed_by_priority
+        if len(placed) < 2:
+            return self.placed_volume == self.volume_bound
+        return placed == self.priority_bounds
+
+    @property
+    def _placed_by_priority(self) -> tuple[Decimal, ...]:
+        """The placed volume of each priority, the most important one first."""
+        volumes = {item.priority: Decimal(0) for item in self.items}
+        for packed in self.bins:
+            for p in packed.placements:
+                volumes[p.item.priority] = add(
+                    volumes.get(p.item.priority, Decimal(0)), p.item.volume
+                )
+        order = sorted(volumes, key=get_priority_order)
+        return tuple(volumes[value] for value in order)
 
     @property
     def unplaced_reasons(self) -> dict[Item, Reason]:
@@ -264,6 +289,7 @@ class PackingResult:
             "cost_bound": float(self.cost_bound),
             "placed_volume": float(self.placed_volume),
             "volume_bound": float(self.volume_bound),
+            "priority_bounds": [float(bound) for bound in self.priority_bounds],
             "bins": [packed.to_dict() for packed in self.bins],
             "unplaced": [
                 {**describe_item(item), "reason": reasons[item].name}

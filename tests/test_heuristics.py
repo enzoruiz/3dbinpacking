@@ -293,7 +293,7 @@ def test_sizes_that_are_too_large_for_a_float():
     plan = build_plans(problem, Budget(50_000))
     plan = improve(problem, plan, Budget(50_000), Random(0))
 
-    assert problem.score(plan).unplaced_volume == 0
+    assert problem.score(plan).unplaced_worth == 0
     assert find_plan_problems(problem, plan) == []
 
 

@@ -2,6 +2,10 @@
 
 A short summary of what each version brings. Newest first.
 
+## Next version
+
+- **New:** say what goes in first when not everything fits, with `Item(..., priority=1)`. 1 is what matters most, and the items without it go last. `priority_bounds` says how much of each priority can be placed at most, with what the result places of the ones before (#107).
+
 ## 2.3.0 (2026-12-31)
 
 Know where the weight is, and put it in a good place. Code for 2.0, 2.1 and 2.2 works as it is, with the same results.

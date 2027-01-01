@@ -62,6 +62,8 @@ class Item:
     group is for the rules of pack() about items that go together or apart.
     only_in has the names of the only bins where it can go.
     stop says where it goes out: 1 is the first place where the truck stops.
+    priority says what goes in first when not everything fits: 1 is what matters most,
+    and the items without it go after all the others.
     """
 
     name: str
@@ -75,6 +77,7 @@ class Item:
     group: str | None = field(default=None)
     only_in: tuple[str, ...] | None = field(default=None)
     stop: int | None = field(default=None)
+    priority: int | None = field(default=None)
 
     def __init__(
         self,
@@ -90,6 +93,7 @@ class Item:
         group: str | None = None,
         only_in: Iterable[str] | str | None = None,
         stop: int | None = None,
+        priority: int | None = None,
     ) -> None:
         allowed = (rotations,) if isinstance(rotations, Rotation) else tuple(rotations)
         if not allowed or not all(isinstance(r, Rotation) for r in allowed):
@@ -118,7 +122,8 @@ class Item:
             else not_negative(name, "max_weight_on_top", limit),
             "group": group,
             "only_in": only_in,
-            "stop": None if stop is None else _read_stop(name, stop),
+            "stop": _read_position(name, "stop", stop),
+            "priority": _read_position(name, "priority", priority),
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
@@ -391,15 +396,18 @@ def find_on_shelf(
     return [p for p in placements if shelf.height < p.position[1] < ceiling]
 
 
-def _read_stop(owner: str, stop: int) -> int:
+def _read_position(owner: str, field: str, value: int | None) -> int | None:
+    """Return a whole number from 1, or None if there is none."""
+    if value is None:
+        return None
     try:
-        number = None if isinstance(stop, bool) else index(stop)
+        number = None if isinstance(value, bool) else index(value)
     except TypeError:
         number = None
     if number is None:
-        raise TypeError(f"{owner}: stop must be a whole number, got {stop!r}")
+        raise TypeError(f"{owner}: {field} must be a whole number, got {value!r}")
     if number < 1:
-        raise ValueError(f"{owner}: stop must be 1 or more, got {stop}")
+        raise ValueError(f"{owner}: {field} must be 1 or more, got {value}")
     return number
 
 
@@ -474,4 +482,5 @@ def describe_item(item: Item) -> dict[str, Any]:
         "group": item.group,
         "only_in": None if item.only_in is None else list(item.only_in),
         "stop": item.stop,
+        "priority": item.priority,
     }

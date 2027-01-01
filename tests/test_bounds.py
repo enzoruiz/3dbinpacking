@@ -37,7 +37,7 @@ def test_bounds_never_exclude_a_possible_plan(seed: int, with_rules: bool) -> No
 
         for volume in answer:
             bounds = get_bounds(problem, volume)
-            assert bounds.volume >= max(answer), case
+            assert bounds.worth >= max(answer), case
             assert bounds.cost <= get_lowest_cost(answer, volume), case
 
 
@@ -50,14 +50,14 @@ def test_the_room_that_no_side_can_use_does_not_count() -> None:
     # Sides of 4 use only 8 of 10, so a bin holds 8 cubes and not 15.
     cubes = [Item("cube", 4, 4, 4)] * 9
 
-    assert bound(cubes, [Bin("bin", 10, 10, 10)]).volume == 8
+    assert bound(cubes, [Bin("bin", 10, 10, 10)]).worth == 8
     assert bound(cubes, [Bin("bin", 10, 10, 10)] * 3).cost == 2
 
 
 def test_the_weight_limits_the_volume_and_the_cost() -> None:
     items = [Item("cube", 1, 1, 1, weight=5)] * 6
 
-    assert bound(items, [Bin("bin", 9, 9, 9, 10)]).volume == 2
+    assert bound(items, [Bin("bin", 9, 9, 9, 10)]).worth == 2
     assert bound(items, [Bin("bin", 9, 9, 9, 10)] * 9).cost == 3
 
 

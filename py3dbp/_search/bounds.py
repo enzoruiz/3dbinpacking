@@ -5,6 +5,7 @@ take plans away, so what no plan can do without them, no plan can do with them.
 """
 
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from fractions import Fraction
 from math import gcd
 from operator import attrgetter
@@ -14,12 +15,18 @@ from .._spaces import Space
 from .problem import Box, Container, Problem, Size, accepts, holds
 
 LARGEST_SUM = 200_000  # above it, adding up sides one by one is too slow
+MOST_PRIORITIES = 4  # how many to look at closely
 MOST_COMPARISONS = 20_000  # of two boxes in one container, to find rivals
 
 
 class Bounds(NamedTuple):
-    volume: int  # no plan places more
-    cost: int  # no plan that places at least the given volume costs less
+    """What is proved about all the plans, when one of them is known.
+
+    With only one priority, the cost is also for the plans that place more.
+    """
+
+    worth: int  # no plan places more: see Problem.priorities
+    cost: int  # no plan with the same volume of each priority costs less
 
 
 class _Pieces(NamedTuple):
@@ -30,13 +37,104 @@ class _Pieces(NamedTuple):
     number: int
 
 
-def get_bounds(problem: Problem, placed_volume: int) -> Bounds:
+def get_bounds(problem: Problem, placed_worth: int) -> Bounds:
+    """Return bounds that are true for a plan that places that much."""
     rooms = get_rooms(problem)
     capacities = get_capacities(problem, rooms)
-    return Bounds(
-        _get_volume(problem, capacities),
-        get_lowest_cost(problem, rooms, capacities, placed_volume),
-    )
+    placed = problem.split(placed_worth)
+    worth = _get_volume(problem, capacities)
+    if problem.has_priorities:
+        bounds = _bound_priorities(problem, worth, placed)
+        worth = problem.join(_get_best(problem, placed, bounds))
+    return Bounds(worth, get_lowest_cost(problem, rooms, capacities, placed))
+
+
+def get_volume_bounds(
+    problem: Problem, placed_worth: int, bounds: Bounds
+) -> tuple[int, tuple[int, ...]]:
+    """Return the most volume of any plan, and the most of each priority.
+
+    The one of a priority is for the plans with the given volumes of all that matters
+    more. The bounds must be true for the plan that places that much.
+    """
+    if not problem.has_priorities:
+        return bounds.worth, (bounds.worth,) * len(problem.priorities)
+
+    volume = _get_volume(problem, get_capacities(problem, get_rooms(problem)))
+    placed = problem.split(placed_worth)
+    found = _bound_priorities(problem, volume, placed)
+    # The bound of the worth says nothing of a priority after the first difference.
+    best = problem.split(bounds.worth)
+    for n, (most, now) in enumerate(zip(best, placed, strict=True)):
+        found[n] = min(found[n], most)
+        if most != now:
+            break
+    if bounds.worth < problem.worth:  # something stays out for sure
+        volume = min(volume, problem.volume - min(box.volume for box in problem.boxes))
+    return volume, tuple(found)
+
+
+def _get_best(
+    problem: Problem, placed: Sequence[int], bounds: Sequence[int]
+) -> list[int]:
+    """Return volumes of each priority that no plan can be better than."""
+    for n, (now, most) in enumerate(zip(placed, bounds, strict=True)):
+        if now < most:
+            return [*placed[:n], most, *problem.priorities[n + 1 :]]
+    return list(placed)
+
+
+def _bound_priorities(
+    problem: Problem, volume: int, placed: Sequence[int]
+) -> list[int]:
+    """Return the most volume of each priority, with what is placed of those before."""
+    limits = [c.max_weight for c in problem.containers if c.max_weight is not None]
+    weight = None
+    if len(limits) == len(problem.containers):
+        counts = [container.count for container in problem.containers]
+        weight = _add_largest(limits, counts, problem)
+
+    bounds = []
+    before = 0  # the volume of all that matters more
+    looked_at = 0
+    for n, (now, total) in enumerate(zip(placed, problem.priorities, strict=True)):
+        boxes = tuple(box for box in problem.boxes if box.priority == n)
+        most = min(total, volume - before)
+        if now < most and weight is not None:
+            pieces = _sort([_Pieces(b.volume, b.weight, b.count) for b in boxes])
+            most = min(most, _fill(pieces, max(weight, 0)))
+        if now < most and looked_at < MOST_PRIORITIES:
+            # Without the other boxes, a plan is still a plan.
+            looked_at += 1
+            most = min(most, _get_most(problem, boxes))
+            if now < most and 0 < n < len(placed) - 1:
+                up_to = tuple(box for box in problem.boxes if box.priority <= n)
+                most = min(most, _get_most(problem, up_to) - before)
+        if now < most:
+            most = max(now, _round_down(boxes, most))
+        bounds.append(most)
+        before += now
+        if weight is not None:
+            weight -= _get_lowest_weight(boxes, total - now)
+    return bounds
+
+
+def _get_most(problem: Problem, boxes: tuple[Box, ...]) -> int:
+    """Return the volume that no plan with only these boxes can be over."""
+    if not boxes:
+        return 0
+    part = replace(problem, boxes=boxes)
+    return _get_volume(part, get_capacities(part, get_rooms(part)))
+
+
+def _round_down(boxes: Sequence[Box], volume: int) -> int:
+    """Return the largest sum of volumes of different boxes that is not over another."""
+    unit = gcd(*(box.volume for box in boxes)) or 1
+    most = volume // unit
+    if most > LARGEST_SUM:
+        return volume
+    sums = add_up(([box.volume // unit] for box in boxes for _ in box.items), most)
+    return get_largest_sum(sums, most) * unit
 
 
 def add_up(choices: Iterable[Iterable[int]], limit: int) -> int:
@@ -192,19 +290,27 @@ def _get_volume(problem: Problem, capacities: Sequence[int]) -> int:
 
 
 def get_lowest_cost(
-    problem: Problem, rooms: Sequence[Size], capacities: Sequence[int], volume: int
+    problem: Problem,
+    rooms: Sequence[Size],
+    capacities: Sequence[int],
+    placed: Sequence[int],
 ) -> int:
-    """Return a cost that no plan with at least this volume can be under."""
+    """Return a cost that no plan with these volumes of each priority can be under.
+
+    With only one priority, it is also for the plans with more volume.
+    """
+    volume = sum(placed)
     if volume <= 0:
         return 0
 
-    boxes = problem.boxes
-    left_out = problem.volume - volume
     lowest = _cover(problem, capacities, volume)
-
-    # The boxes that stay out weigh this at most, so the others weigh the rest.
-    by_volume = _sort([_Pieces(box.weight, box.volume, box.count) for box in boxes])
-    weight = sum(box.weight * box.count for box in boxes) - _fill(by_volume, left_out)
+    weight = 0
+    complete: list[Box] = []  # the boxes that cannot stay out
+    for n, (now, total) in enumerate(zip(placed, problem.priorities, strict=True)):
+        boxes = [box for box in problem.boxes if box.priority == n]
+        weight += _get_lowest_weight(boxes, total - now)
+        if boxes and total - now < min(box.volume for box in boxes):
+            complete += boxes
     if weight > 0:
         limits = [
             weight if container.max_weight is None else container.max_weight
@@ -212,9 +318,15 @@ def get_lowest_cost(
         ]
         lowest = max(lowest, _cover(problem, limits, weight))
 
-    if left_out < min(box.volume for box in boxes):  # no box can stay out
-        lowest = max(lowest, _separate(problem, rooms))
+    if complete:
+        lowest = max(lowest, _separate(problem, rooms, complete))
     return lowest
+
+
+def _get_lowest_weight(boxes: Sequence[Box], left_out: int) -> int:
+    """Return what some boxes weigh, at least, without some volume of them."""
+    by_volume = _sort([_Pieces(box.weight, box.volume, box.count) for box in boxes])
+    return sum(box.weight * box.count for box in boxes) - _fill(by_volume, left_out)
 
 
 def _cover(problem: Problem, capacities: Sequence[int], needed: int) -> int:
@@ -249,8 +361,8 @@ def _cover(problem: Problem, capacities: Sequence[int], needed: int) -> int:
     return lowest
 
 
-def _separate(problem: Problem, rooms: Sequence[Size]) -> int:
-    """Return the lowest cost when all the boxes are in, looking at rivals.
+def _separate(problem: Problem, rooms: Sequence[Size], needed: Sequence[Box]) -> int:
+    """Return the lowest cost when all the needed boxes are in, looking at rivals.
 
     Rivals are boxes that cannot share any container, so each one needs its own. Two
     boxes in a container are one after the other on some axis. So they cannot share it
@@ -263,7 +375,7 @@ def _separate(problem: Problem, rooms: Sequence[Size]) -> int:
     ]
     boxes = [
         (box, _get_shortest_sides(box))
-        for box in sorted(problem.boxes, key=attrgetter("volume"), reverse=True)
+        for box in sorted(needed, key=attrgetter("volume"), reverse=True)
     ]
     comparisons = 0
 
@@ -293,7 +405,7 @@ def _separate(problem: Problem, rooms: Sequence[Size]) -> int:
             rivals += [box] * (1 if can_share(box, box) else box[0].count)
 
     by_cost = sorted(problem.containers, key=attrgetter("cost"))
-    own_cost = {box: _get_own_cost(by_cost, box) for box in problem.boxes}
+    own_cost = {box: _get_own_cost(by_cost, box) for box in needed}
     return max(
         _add_cheapest(problem, len(rivals)),
         sum(own_cost[box] for box, _ in rivals),

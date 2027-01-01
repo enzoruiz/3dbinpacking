@@ -78,8 +78,8 @@ class Answer:
         """Check that a plan is right and that the bounds are true for it."""
         check_plan(self.problem, plan)
         score = self.problem.score(plan)
-        volume = self.problem.volume - score.unplaced_volume
-        assert bounds.volume >= self.best[0], self.case
+        volume = self.problem.worth - score.unplaced_worth
+        assert bounds.worth >= self.best[0], self.case
         lowest = min(cost for placed, cost in self.costs.items() if placed >= volume)
         assert bounds.cost <= lowest, self.case
         assert volume <= self.best[0], self.case
@@ -87,7 +87,7 @@ class Answer:
 
 
 def start(problem: Problem, plan: Plan = ()) -> tuple[Problem, Plan, Bounds]:
-    placed = problem.volume - problem.score(plan).unplaced_volume
+    placed = problem.worth - problem.score(plan).unplaced_worth
     return problem, plan, get_bounds(problem, placed)
 
 
