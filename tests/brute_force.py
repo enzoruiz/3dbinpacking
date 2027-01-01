@@ -134,6 +134,57 @@ def fill_a_bit(rng: Random, bin: Bin, with_rules: bool, with_shelves: bool) -> B
     return bin
 
 
+def add_stacks(
+    rng: Random, items: Sequence[Item], bins: Sequence[Bin]
+) -> tuple[list[Item], list[Bin]]:
+    """Return the same with rules about what goes on top, also for what is fixed."""
+    names = rng.choice(("a", "aab"))
+    groups = rng.choice((("x",), ("x", "y"), ("x", "y", None)))
+    lists = rng.choice(((None,), (None, ("x",)), (None, ("x",), ("y",), ("x", "y"))))
+    limits = rng.choice(((None,), (1, 2), (None, 2, 3), (None, 1, 2, 3)))
+
+    def change(item: Item) -> Item:
+        return replace_values(
+            item,
+            name=rng.choice(names),
+            group=rng.choice(groups),
+            only_on_top=rng.choice(lists) if item.stackable else None,
+            max_stack=rng.choice(limits),
+        )
+
+    # Some items are still equal.
+    changed = {item: change(item) for item in items}
+    new_items = [changed[i] if rng.random() < 0.5 else change(i) for i in items]
+    new_bins = []
+    for bin in bins:
+        fixed = [Placement(change(p.item), p.position, p.rotation) for p in bin.fixed]
+        new = replace_values(bin, fixed=tuple(fixed))
+        new_bins.append(new if are_fixed_right(new) else bin)
+    return new_items, new_bins
+
+
+def are_fixed_right(bin: Bin) -> bool:
+    """Tell if what is fixed in a bin follows the rules."""
+    levels, limits = get_levels(bin)
+    items = [placement.item for placement in bin.fixed]
+    places = [get_cells(placement) for placement in bin.fixed]
+    return follows_rules(items, places, Fraction(0), 0, levels, limits)
+
+
+def get_levels(bin: Bin) -> tuple[list[int], list[Decimal | None]]:
+    """Return the number of the shelf under each height, and what each shelf holds.
+
+    The number is -1 inside a shelf.
+    """
+    shelves = sorted(bin.shelves, key=lambda shelf: shelf.height)
+    levels = [0] * int(bin.height)
+    for n, shelf in enumerate(shelves, 1):
+        bottom, top = int(shelf.height), int(shelf.height + shelf.thickness)
+        levels[bottom:top] = [-1] * (top - bottom)
+        levels[top:] = [n] * (len(levels) - top)
+    return levels, [shelf.max_weight for shelf in shelves]
+
+
 def solve(
     items: Sequence[Item],
     bins: Sequence[Bin],
@@ -154,11 +205,9 @@ def solve(
         inside = [placement.item for placement in bin.fixed]
         taken = [get_cells(placement) for placement in bin.fixed]
         zones = [get_cells(zone) for zone in bin.blocked]
-        levels = [0] * int(bin.height)  # the number of the shelf under each cell
-        for n, shelf in enumerate(sorted(bin.shelves, key=lambda s: s.height), 1):
+        levels, limits = get_levels(bin)
+        for shelf in bin.shelves:
             bottom, top = int(shelf.height), int(shelf.height + shelf.thickness)
-            levels[bottom:top] = [-1] * (top - bottom)
-            levels[top:] = [n] * (len(levels) - top)
             zones.append(
                 frozenset(
                     product(
@@ -166,9 +215,6 @@ def solve(
                     )
                 )
             )
-        limits = [
-            shelf.max_weight for shelf in sorted(bin.shelves, key=lambda s: s.height)
-        ]
         size = int(bin.width), int(bin.height), int(bin.depth)
         everything = chosen + inside
         weight = sum(item.weight for item in everything)
@@ -180,7 +226,10 @@ def solve(
             or bin.axles
             or any(limit is not None for limit in limits)
             or any(
-                not item.stackable or item.max_weight_on_top is not None
+                not item.stackable
+                or item.max_weight_on_top is not None
+                or item.only_on_top is not None
+                or item.max_stack is not None
                 for item in everything
             )
         ):
@@ -482,6 +531,9 @@ def follows_rules(
         if limit is not None and on_shelf[n] > limit:
             return False
 
+    if not are_stacks_right(items, places, levels):
+        return False
+
     owner = {cell: n for n, cells in enumerate(places) for cell in cells}
     held = [Fraction(0)] * len(items)
 
@@ -511,4 +563,45 @@ def follows_rules(
         for other, cells in below.items():
             weight = Fraction(item.weight) + held[n]
             held[other] += weight * Fraction(cells, touching)
+    return True
+
+
+def are_stacks_right(
+    items: Sequence[Item], places: Sequence[Cells], levels: Sequence[int]
+) -> bool:
+    """Tell if only_on_top and max_stack accept some items, looking at every stack."""
+    if all(item.only_on_top is None and item.max_stack is None for item in items):
+        return True
+
+    numbers = range(len(items))
+    bases = [{(x, z) for x, _, z in cells} for cells in places]
+    lowest = [min(y for _, y, _ in cells) for cells in places]
+    highest = [max(y for _, y, _ in cells) for cells in places]
+    above = [
+        [
+            m
+            for m in numbers
+            if lowest[m] > highest[n]
+            and levels[lowest[m]] == levels[lowest[n]]
+            and bases[m] & bases[n]
+        ]
+        for n in numbers
+    ]
+    for n in numbers:
+        accepted = items[n].only_on_top
+        if accepted is not None and any(
+            items[m].group not in accepted for m in above[n]
+        ):
+            return False
+
+    stacks = [[n] for n in numbers]
+    while stacks:
+        stack = stacks.pop()
+        limits = [items[n].max_stack for n in stack if items[n].max_stack is not None]
+        if limits and len(stack) > min(limits):
+            return False
+        last = stack[-1]
+        stacks += [
+            [*stack, n] for n in above[last] if items[n].name == items[last].name
+        ]
     return True

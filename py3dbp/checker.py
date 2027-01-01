@@ -164,6 +164,8 @@ def _find_problems(bin: Bin, new: Sequence[Placement], support: Fraction) -> lis
             new, regions[first_new:], contacts[first_new:], support, floors
         ),
         *_check_stackable(placements, regions, shelves),
+        *_check_only_on_top(placements, regions, shelves),
+        *_check_stacks(placements, regions, shelves),
         *_check_weight_on_top(placements, regions, contacts),
         *_check_ways(bin, placements, regions, size),
         *_check_turns(bin, placements, contacts),
@@ -393,25 +395,81 @@ def _check_stackable(
     shelves: Sequence[Region],
 ) -> Iterator[str]:
     fragile = [n for n, p in enumerate(placements) if not p.item.stackable]
-    if not fragile:
-        return
+    for lower, upper in _find_above(fragile, regions, shelves):
+        yield (
+            f"{_describe(placements[upper])} is above "
+            f"{_describe(placements[lower])}, which is not stackable"
+        )
 
-    # All the room above each one, which has to be free until the next shelf.
+
+def _check_only_on_top(
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    shelves: Sequence[Region],
+) -> Iterator[str]:
+    """Look for items above one that does not accept their group."""
+    strict = [n for n, p in enumerate(placements) if p.item.only_on_top is not None]
+    for lower, upper in _find_above(strict, regions, shelves):
+        groups = placements[lower].item.only_on_top or ()
+        if placements[upper].item.group not in groups:
+            yield (
+                f"{_describe(placements[upper])} is above "
+                f"{_describe(placements[lower])}, which accepts only "
+                f"{' and '.join(map(repr, groups))} on top"
+            )
+
+
+def _check_stacks(
+    placements: Sequence[Placement],
+    regions: Sequence[Region],
+    shelves: Sequence[Region],
+) -> Iterator[str]:
+    """Look for items in a stack that is higher than their limit."""
+    limited = {p.item.name for p in placements if p.item.max_stack is not None}
+    equal = [n for n, p in enumerate(placements) if p.item.name in limited]
+    pairs = [
+        (lower, upper)
+        for lower, upper in _find_above(equal, regions, shelves)
+        if placements[lower].item.name == placements[upper].item.name
+    ]
+    # How many there are at most under each one, and over each one.
+    under, over = Counter[int](), Counter[int]()
+    for lower, upper in sorted(pairs, key=lambda pair: regions[pair[1]][1]):
+        under[upper] = max(under[upper], under[lower] + 1)
+    for lower, upper in sorted(pairs, key=lambda pair: -regions[pair[0]][1]):
+        over[lower] = max(over[lower], over[upper] + 1)
+    for n in equal:
+        limit = placements[n].item.max_stack
+        total = under[n] + 1 + over[n]
+        if limit is not None and total > limit:
+            yield (
+                f"{_describe(placements[n])} is in a stack of {total}, "
+                f"more than its max_stack of {limit}"
+            )
+
+
+def _find_above(
+    chosen: Sequence[int], regions: Sequence[Region], shelves: Sequence[Region]
+) -> list[tuple[int, int]]:
+    """Return each chosen item with each one that is above it, before the next shelf."""
+    if not chosen:
+        return []
+
+    # All the room above each one, until the next shelf.
     highest = max(region[4] for region in regions) + 1
     above = []
-    for n in fragile:
+    for n in chosen:
         x1, _, z1, x2, y2, z2 = regions[n]
         over = [shelf[1] for shelf in shelves if shelf[1] >= y2]
         ceiling = min(over, default=highest)
         above.append((x1, y2, z1, x2, ceiling, z2))
 
-    for lower, upper in sorted(_find_pairs(above, regions)):
-        # One that starts lower is not above: it overlaps, and that is reported.
-        if regions[upper][1] >= above[lower][1]:
-            yield (
-                f"{_describe(placements[upper])} is above "
-                f"{_describe(placements[fragile[lower]])}, which is not stackable"
-            )
+    # One that starts lower is not above: it overlaps, and that is reported.
+    return [
+        (chosen[lower], upper)
+        for lower, upper in sorted(_find_pairs(above, regions))
+        if regions[upper][1] >= above[lower][1]
+    ]
 
 
 def _check_weight_on_top(

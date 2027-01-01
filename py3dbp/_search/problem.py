@@ -42,12 +42,20 @@ class Box:
     only_in: frozenset[str] | None  # the names of the containers
     stop: int  # where they go out: 0 if there are no stops
     priority: int  # 0 is what matters most
+    only_on_top: frozenset[int] | None  # the only groups that can be above
+    name: int | None  # only if something with that name has a max_stack
+    max_stack: int | None
     worth: int  # see Problem.priorities
     items: tuple[int, ...]  # where they are in the list of the caller
 
     @property
     def count(self) -> int:
         return len(self.items)
+
+    @property
+    def has_order(self) -> bool:
+        """Tell if it says what goes above it: some groups, or how many equal ones."""
+        return self.only_on_top is not None or self.max_stack is not None
 
 
 class Placed(NamedTuple):
@@ -208,7 +216,8 @@ class Problem:
     def has_physics(self) -> bool:
         """Tell if a box can be refused where there is room for it."""
         return self.min_support > 0 or any(
-            not box.stackable or box.max_load is not None for box in self.all_boxes
+            not box.stackable or box.max_load is not None or box.has_order
+            for box in self.all_boxes
         )
 
     @property
@@ -284,6 +293,9 @@ _Same = tuple[
     frozenset[str] | None,
     int,
     int,
+    frozenset[int] | None,
+    int | None,
+    int | None,
 ]
 
 
@@ -333,7 +345,12 @@ def make_problem(
 
     # The groups without a rule are not needed, so that more items are equal.
     named = dict.fromkeys(name for pair in apart for name in pair)
-    groups = {name: n for n, name in enumerate(named | dict.fromkeys(together))}
+    named |= dict.fromkeys(together)
+    named |= dict.fromkeys(name for i in everything for name in i.only_on_top or ())
+    groups = {name: n for n, name in enumerate(named)}
+    # The same with the names, which only count for max_stack.
+    stacked = dict.fromkeys(i.name for i in everything if i.max_stack is not None)
+    stacks = {name: n for n, name in enumerate(stacked)}
     rivals = [frozenset[int]() for _ in groups]
     for one, other in apart:
         rivals[groups[one]] |= {groups[other]}
@@ -362,9 +379,14 @@ def make_problem(
             shape = tuple(sorted(sizes))
             stop = item.stop or 0
             priority = priorities.get(item.priority, 0)  # a fixed one can have another
+            accepted = item.only_on_top
+            on_top = None
+            if accepted is not None:
+                on_top = frozenset(groups[name] for name in accepted)
             key = (
                 *(shape, weight, item.stackable, max_load),
                 *(group, only_in, stop, priority),
+                *(on_top, stacks.get(item.name), item.max_stack),
             )
             same.setdefault(key, []).append(n)
         boxes = []

@@ -64,6 +64,9 @@ class Item:
     stop says where it goes out: 1 is the first place where the truck stops.
     priority says what goes in first when not everything fits: 1 is what matters most,
     and the items without it go after all the others.
+    only_on_top has the only groups that can be above it, also with a gap.
+    max_stack is how many items with its name can be in a stack, one above another,
+    counting this one. Others in between change nothing, and a shelf ends both rules.
     """
 
     name: str
@@ -78,6 +81,8 @@ class Item:
     only_in: tuple[str, ...] | None = field(default=None)
     stop: int | None = field(default=None)
     priority: int | None = field(default=None)
+    only_on_top: tuple[str, ...] | None = field(default=None)
+    max_stack: int | None = field(default=None)
 
     def __init__(
         self,
@@ -94,6 +99,8 @@ class Item:
         only_in: Iterable[str] | str | None = None,
         stop: int | None = None,
         priority: int | None = None,
+        only_on_top: Iterable[str] | str | None = None,
+        max_stack: int | None = None,
     ) -> None:
         allowed = (rotations,) if isinstance(rotations, Rotation) else tuple(rotations)
         if not allowed or not all(isinstance(r, Rotation) for r in allowed):
@@ -105,6 +112,17 @@ class Item:
             only_in = read_texts(name, "only_in", only_in)
             if not only_in:
                 raise ValueError(f"{name}: only_in needs one or more names")
+        if only_on_top is not None:
+            only_on_top = read_texts(name, "only_on_top", only_on_top)
+            if not only_on_top:
+                raise ValueError(
+                    f"{name}: only_on_top needs one or more groups. "
+                    "If nothing can be on top, use stackable=False"
+                )
+            if not stackable:
+                raise ValueError(
+                    f"{name}: use only_on_top or stackable=False, but not both"
+                )
         if group is not None:
             (group,) = read_texts(name, "group", (group,))
 
@@ -124,6 +142,8 @@ class Item:
             "only_in": only_in,
             "stop": _read_position(name, "stop", stop),
             "priority": _read_position(name, "priority", priority),
+            "only_on_top": only_on_top,
+            "max_stack": _read_position(name, "max_stack", max_stack),
         }
         for key, value in values.items():
             object.__setattr__(self, key, value)
@@ -483,4 +503,6 @@ def describe_item(item: Item) -> dict[str, Any]:
         "only_in": None if item.only_in is None else list(item.only_in),
         "stop": item.stop,
         "priority": item.priority,
+        "only_on_top": None if item.only_on_top is None else list(item.only_on_top),
+        "max_stack": item.max_stack,
     }
