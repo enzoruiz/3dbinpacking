@@ -3,6 +3,7 @@
 import random
 from collections import Counter
 from fractions import Fraction
+from itertools import permutations
 
 import pytest
 from brute_force import (
@@ -471,3 +472,24 @@ def test_a_large_order_follows_the_rules(door):
     result = pack(items, bins, min_support=0.7, even_weight=True)
     assert result.is_complete
     assert result.check() == []
+
+
+@pytest.mark.parametrize("order", list(permutations(range(3))))
+def test_a_small_item_goes_under_larger_ones(order):
+    whd = Rotation.WHD
+    items = [
+        Item("small", 10, 10, 10, rotations=whd),
+        Item("mid", 10, 10, 20, rotations=whd, only_on_top=("x", "y")),
+        Item("big", 10, 20, 20, rotations=whd, group="y", only_on_top="y"),
+    ]
+    result = pack([items[n] for n in order], [Bin("b", 10, 40, 20)])
+    assert result.unplaced == ()
+
+
+@pytest.mark.parametrize("glass_first", [True, False])
+def test_a_group_that_goes_together_can_go_on_top_of_the_rest(glass_first):
+    glass = Item("glass", 10, 10, 10, group="glass", only_on_top="glass")
+    tool = Item("tool", 10, 10, 10)
+    items = [glass, tool] if glass_first else [tool, glass]
+    result = pack(items, [Bin("b", 10, 20, 10)], together=["glass"])
+    assert result.unplaced == ()

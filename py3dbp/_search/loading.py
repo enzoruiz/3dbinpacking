@@ -309,7 +309,7 @@ class Physics:
     __slots__ = (
         "boxes",
         "has_limits",
-        "has_order",
+        "has_stack_rules",
         "levels",
         "_most",
         "_placed",
@@ -337,7 +337,7 @@ class Physics:
         # a box in several ways, so the others need the complete sum.
         self._most: list[tuple[int, int] | None] = []
         # If some box says what goes above it, the stack that ends in each placed one.
-        self.has_order = any(box.has_order for box in self.boxes)
+        self.has_stack_rules = any(box.has_stack_rules for box in self.boxes)
         self._stacks: list[Stack] = []
         for placed in problem.containers[container].fixed:
             self.place(Block(*placed))
@@ -384,8 +384,8 @@ class Physics:
                 (Fraction(*limit) for limit in limits if limit), Fraction(0)
             )
         site = Site(self, y, y == floor, tops, fragile, above, most_area, most_weight)
-        if self.has_order:
-            site.lower, site.higher = self._find_order(x1, y, z1, x2, z2)
+        if self.has_stack_rules:
+            site.lower, site.higher = self._find_stack(x1, y, z1, x2, z2)
         return site
 
     def _find_level(self, y: int) -> tuple[int, int | None]:
@@ -395,7 +395,7 @@ class Physics:
         floor, ceiling, _ = next(level for level in self.levels if y < level.ceiling)
         return floor, ceiling
 
-    def _find_order(
+    def _find_stack(
         self, x1: int, y: int, z1: int, x2: int, z2: int
     ) -> tuple[list[Top], list[Top]]:
         """Return the boxes under a base and above it that can matter for the order."""
@@ -414,7 +414,7 @@ class Physics:
                 lower.append((n, a1, c1, a2, c2))
         return lower, higher
 
-    def accepts_order(self, number: int, lower: list[int], higher: list[int]) -> bool:
+    def accepts_stack(self, number: int, lower: list[int], higher: list[int]) -> bool:
         """Tell if a new box can go above some placed ones and under others."""
         box = self.boxes[number]
         for n in lower:
@@ -452,7 +452,7 @@ class Physics:
         for n in sorted(others, key=lambda n: self._placed[n][2]):
             number, x1, y, z1, x2, _, z2 = self._placed[n]
             under = [
-                m for m in self._find_order(x1, y, z1, x2, z2)[0] if is_equal(m[0])
+                m for m in self._find_stack(x1, y, z1, x2, z2)[0] if is_equal(m[0])
             ]
             if n in above or any(m in stacks for m, *_ in under):
                 known = [stacks.get(m, self._stacks[m]) for m, *_ in under]
@@ -490,11 +490,11 @@ class Physics:
             self._spare.append(self.boxes[number].max_load)
             self._under.append(under)
             self._update_most(changed)
-        if self.has_order:
+        if self.has_stack_rules:
             box = self.boxes[number]
             stacks = {}
             if box.name is not None:
-                near = self._find_order(x, y, z, x + width, z + depth)
+                near = self._find_stack(x, y, z, x + width, z + depth)
                 lower, higher = ([n for n, *_ in tops] for tops in near)
                 stacks = self._count_stacks(box, lower, higher)
             self._stacks.append((0, None))
@@ -635,7 +635,7 @@ class Site:
                 ]
                 for tops in (self.lower, self.higher)
             )
-            if not physics.accepts_order(number, lower, higher):
+            if not physics.accepts_stack(number, lower, higher):
                 return False
 
         if self._is_floor:

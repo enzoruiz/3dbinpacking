@@ -41,7 +41,7 @@ def follows_rules(
                 for p in placed
             ):
                 return False
-    if any(box.has_order for box in boxes):
+    if any(box.has_stack_rules for box in boxes):
         if not _are_stacks_right(boxes, placed, container):
             return False
 

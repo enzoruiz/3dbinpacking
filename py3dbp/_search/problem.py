@@ -53,7 +53,7 @@ class Box:
         return len(self.items)
 
     @property
-    def has_order(self) -> bool:
+    def has_stack_rules(self) -> bool:
         """Tell if it says what goes above it: some groups, or how many equal ones."""
         return self.only_on_top is not None or self.max_stack is not None
 
@@ -216,7 +216,7 @@ class Problem:
     def has_physics(self) -> bool:
         """Tell if a box can be refused where there is room for it."""
         return self.min_support > 0 or any(
-            not box.stackable or box.max_load is not None or box.has_order
+            not box.stackable or box.max_load is not None or box.has_stack_rules
             for box in self.all_boxes
         )
 
