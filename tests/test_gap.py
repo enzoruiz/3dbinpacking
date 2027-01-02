@@ -260,6 +260,29 @@ def test_a_choice_of_sizes_knows_the_gap():
     assert choice.is_optimal
 
 
+@pytest.mark.parametrize(
+    ("low", "high", "door"),
+    [
+        ({}, {"stackable": False}, None),
+        ({"weight": 9}, {"weight": 1, "max_weight_on_top": 3}, None),
+        ({"stop": 2}, {"stop": 1}, Door.FRONT),
+    ],
+)
+def test_what_goes_under_an_item_with_a_gap_leaves_the_corner(low, high, door):
+    items = [cube("low", 0, **low), cube("high", 2, **high)]
+    result = pack(items, [Bin("b", 14, 20, 14, door=door)], min_support=1)
+    assert result.is_complete
+    assert result.check() == []
+
+
+def test_a_large_gap_does_not_leave_out_what_has_none():
+    # The wide one only fits without the gap of the other.
+    items = [cube("low", 0), cube("high", 2, stackable=False), Item("w", 14, 5, 14)]
+    result = pack(items, [Bin("b", 14, 25, 14)], min_support=0.5)
+    assert result.is_complete
+    assert result.check() == []
+
+
 def test_the_proof_sees_the_gaps():  # R10
     """Without the gaps all of them fit, so only a search that looks at them knows."""
     result = pack([cube()] * 4, [Bin("b", 26, 10, 26)])

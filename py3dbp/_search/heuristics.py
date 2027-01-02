@@ -23,7 +23,7 @@ from ..models import Door
 from .balance import choose_out
 from .budget import Budget, BudgetExhausted
 from .loading import Block, Loading, Physics, find_blocks
-from .problem import Box, Load, Plan, Problem, Size
+from .problem import Box, Load, Plan, Problem, Size, holds
 
 
 class Order(Enum):
@@ -136,21 +136,47 @@ def build_plans(problem: Problem, budget: Budget) -> Plan:
     best_score = problem.score(best)
 
     unlimited = Budget(inf)
-    builder = Builder(problem, unlimited, Random(0))
+    builders = [Builder(problem, unlimited, Random(0))]
+    if (wide := _widen_gaps(problem)) is not None:
+        builders.append(Builder(wide, budget, Random(0)))
     try:
         for rule in get_rules(problem):
-            loadings = builder.build(count[:], rule, available, problem.max_containers)
-            plan = tuple(loading.to_load() for loading in loadings)
-            score = problem.score(plan)
-            if score < best_score:
-                best, best_score = plan, score
-            if builder.budget is unlimited:
-                builder.budget = budget
-                budget.spend(builder.spent)
+            for builder in builders:
+                loadings = builder.build(
+                    count[:], rule, available, problem.max_containers
+                )
+                plan = tuple(loading.to_load() for loading in loadings)
+                score = problem.score(plan)
+                if score < best_score:
+                    best, best_score = plan, score
+                if builder.budget is unlimited:
+                    builder.budget = budget
+                    budget.spend(builder.spent)
     except BudgetExhausted:
         pass
 
     return best
+
+
+def _widen_gaps(problem: Problem) -> Problem | None:
+    """Return the problem where all the boxes have the largest gap that they can.
+
+    A plan for it is also right with the real gaps. It is for the boxes that go under
+    another one with a larger gap: in the corner, they would not hold all of it. So it
+    is None when nothing has to be held, or when the gaps are all equal.
+    """
+    gaps = sorted({box.gap for box in problem.boxes}, reverse=True)
+    if len(gaps) < 2 or not problem.min_support:
+        return None
+
+    def widen(box: Box) -> Box:
+        for gap in gaps:
+            wide = replace(box, gap=gap)
+            if any(holds(container, wide) for container in problem.containers):
+                return wide
+        return box
+
+    return replace(problem, boxes=tuple(map(widen, problem.boxes)))
 
 
 # The shares to choose from. With stops, one priority after another is a bad order: what
