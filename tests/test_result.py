@@ -235,6 +235,7 @@ def test_to_dict_gives_plain_values():
                             "priority": None,
                             "only_on_top": None,
                             "max_stack": None,
+                            "gap": 0,
                         },
                         "position": [0.1, 0.0, 0.0],
                         "rotation": "HWD",
@@ -259,6 +260,7 @@ def test_to_dict_gives_plain_values():
                 "priority": None,
                 "only_on_top": None,
                 "max_stack": None,
+                "gap": 0,
                 "reason": "DOES_NOT_FIT",
             }
         ],

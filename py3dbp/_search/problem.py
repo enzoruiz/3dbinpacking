@@ -1,7 +1,8 @@
 """The problem in whole numbers, and the plans that answer it.
 
 Whole numbers are exact and fast. All sizes share one unit, the largest that measures
-every item and where the fixed ones, the shelves and the blocked zones start and end.
+every item, its gap, and where the fixed ones, the shelves and the blocked zones start
+and end.
 Items can always be pushed against each other or against one of those, so a bin loses
 nothing by being measured in that unit, rounded down. The physical rules are the
 exception: a position between two units can share the weight better. The search does not
@@ -22,7 +23,7 @@ from math import gcd, lcm, prod
 from typing import NamedTuple
 
 from .._numbers import get_priority_order
-from .._spaces import Space, cut, subtract
+from .._spaces import Space, cut, subtract, widen
 from ..models import Bin, Door, Goal, Item
 from .doors import get_shadow
 
@@ -45,12 +46,18 @@ class Box:
     only_on_top: frozenset[int] | None  # the only groups that can be above
     name: int | None  # only if something with that name has a max_stack
     max_stack: int | None
+    gap: int  # the free room on its four sides
     worth: int  # see Problem.priorities
     items: tuple[int, ...]  # where they are in the list of the caller
 
     @property
     def count(self) -> int:
         return len(self.items)
+
+    @property
+    def shape(self) -> tuple[tuple[Size, ...], int]:
+        """Return what matters to place it, without the physical rules."""
+        return self.sizes, self.gap
 
     @property
     def has_stack_rules(self) -> bool:
@@ -114,7 +121,10 @@ class Container:
     fixed: tuple[Placed, ...]  # already in, the lowest first
     levels: tuple[Level, ...]  # the lowest first
     taken: tuple[Space, ...]  # all that is not empty, in parts that do not overlap
-    spaces: tuple[Space, ...]  # the largest empty ones, as in py3dbp._spaces
+    # For each region of taken, the gap that it asks for. None: no distance is needed.
+    gaps: tuple[int | None, ...]
+    # For each gap, the largest places for a box that has it, as in py3dbp._spaces.
+    spaces: dict[int, tuple[Space, ...]]
     door: Door | None  # what the fixed ones close for the new ones is also taken
     room: tuple[Fraction, Fraction]  # the real width and depth, only if it has limits
     limits: tuple[Limit, ...]
@@ -262,16 +272,21 @@ def accepts(container: Container, box: Box) -> bool:
 
 
 def holds(container: Container, box: Box) -> bool:
-    """Tell if a box fits in a container when it is alone."""
+    """Tell if a box fits in a container with its gap, when it is alone."""
     if container.max_weight is not None and box.weight > container.max_weight:
         return False
     return accepts(container, box) and any(
         width <= x2 - x1 and height <= y2 - y1 and depth <= z2 - z1
-        for x1, y1, z1, x2, y2, z2 in container.spaces
+        for x1, y1, z1, x2, y2, z2 in container.spaces[box.gap]
         if (limit := container.levels[container.find_level(y1)].max_weight) is None
         or box.weight <= limit
         for width, height, depth in box.sizes
     )
+
+
+def get_distance(gap: int, other: int | None) -> int:
+    """Return how far a box with a gap has to be from something else. See Container."""
+    return 0 if other is None else max(gap, other)
 
 
 def get_unit(values: Iterable[Fraction]) -> Fraction:
@@ -296,6 +311,7 @@ _Same = tuple[
     frozenset[int] | None,
     int | None,
     int | None,
+    int,
 ]
 
 
@@ -326,6 +342,7 @@ def make_problem(
     fixed = [placement for bin in bins for placement in bin.fixed]
     everything = [*items, *(placement.item for placement in fixed)]
     lengths = [side for item in everything for side in item.size]
+    lengths += [item.gap for item in everything]
     lengths += [side for placement in fixed for side in placement.position]
     for bin in bins:
         for shelf in bin.shelves:
@@ -387,6 +404,7 @@ def make_problem(
                 *(shape, weight, item.stackable, max_load),
                 *(group, only_in, stop, priority),
                 *(on_top, stacks.get(item.name), item.max_stack),
+                int(Fraction(item.gap) / length),
             )
             same.setdefault(key, []).append(n)
         boxes = []
@@ -445,11 +463,13 @@ def make_problem(
         )
         same_bins.setdefault(key, []).append(n)
 
+    boxes = list(join_equal(items))
+    gaps = sorted({box.gap for box in boxes})
     containers = [
-        _make_container(kind, fixed_boxes, numbers)
+        _make_container(kind, fixed_boxes, numbers, gaps)
         for kind, numbers in same_bins.items()
     ]
-    boxes = [b for b in join_equal(items) if any(holds(c, b) for c in containers)]
+    boxes = [box for box in boxes if any(holds(c, box) for c in containers)]
     for name in together:
         members = sum(item.group == name for item in items)
         group = [box for box in boxes if box.group == groups[name]]
@@ -491,16 +511,21 @@ def _can_hold_all(container: Container, boxes: Sequence[Box]) -> bool:
 
 
 def _make_container(
-    kind: _Kind, fixed_boxes: Sequence[Box], bins: Sequence[int]
+    kind: _Kind,
+    fixed_boxes: Sequence[Box],
+    bins: Sequence[int],
+    gaps: Sequence[int],
 ) -> Container:
     width, height, depth = kind.size
     levels = []
     taken = [placed.region for placed in kind.fixed]
+    asked: list[int | None] = [fixed_boxes[placed.box].gap for placed in kind.fixed]
     floor, limit = 0, None
     for start, thickness, max_weight in kind.shelves:
         levels.append(Level(floor, start, limit))
         floor, limit = start + thickness, max_weight
         taken.append((0, start, 0, width, floor, depth))
+        asked.append(None)  # nothing can be beside it
     levels.append(Level(floor, height, limit))
 
     for placed in kind.fixed:
@@ -512,23 +537,23 @@ def _make_container(
             for level in levels
         ]
 
-    # Nothing new can go behind a fixed box, so that room is like a blocked zone.
+    # Nothing new can go behind a fixed box, so that room is like a blocked zone. But it
+    # is only the way to the door, so it can be as near as it is.
     shadows = [
         get_shadow(kind.door, placed.region, kind.size)
         for placed in kind.fixed
         if kind.door is not None
     ]
-    for zone in (*kind.zones, *shadows):
+    for n, zone in enumerate((*kind.zones, *shadows)):
         parts = [zone]
         for region in taken:
             parts = [left for part in parts for left in subtract(part, region)]
         taken += parts
+        asked += [0 if n < len(kind.zones) else None] * len(parts)
 
     volume = prod(kind.size)
-    spaces: list[Space] = [(0, 0, 0, *kind.size)]
     for x1, y1, z1, x2, y2, z2 in taken:
         volume -= (x2 - x1) * (y2 - y1) * (z2 - z1)
-        spaces = cut(spaces, (x1, y1, z1, x2, y2, z2))
 
     return Container(
         size=kind.size,
@@ -541,11 +566,26 @@ def _make_container(
         fixed=kind.fixed,
         levels=tuple(levels),
         taken=tuple(taken),
-        spaces=tuple(spaces),
+        gaps=tuple(asked),
+        spaces={gap: _find_spaces(kind.size, taken, asked, gap) for gap in gaps},
         door=kind.door,
         room=kind.room,
         limits=kind.limits,
     )
+
+
+def _find_spaces(
+    size: Size, taken: Sequence[Space], asked: Sequence[int | None], gap: int
+) -> tuple[Space, ...]:
+    """Return the largest places for a box with a gap in a container."""
+    width, height, depth = size
+    if min(width, depth) <= 2 * gap:
+        return ()
+    spaces: list[Space] = [(gap, 0, gap, width - gap, height, depth - gap)]
+    for region, other in zip(taken, asked, strict=True):
+        distance = get_distance(gap, other)
+        spaces = cut(spaces, widen(region, distance) if distance else region)
+    return tuple(spaces)
 
 
 def _find_limits(

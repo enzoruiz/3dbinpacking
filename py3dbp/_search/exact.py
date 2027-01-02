@@ -16,14 +16,24 @@ from collections.abc import Iterator, Sequence
 from heapq import heappop, heappush
 from itertools import islice
 
-from .._spaces import Space
+from .._spaces import widen
 from ..models import Door
 from .balance import settle
 from .bounds import Bounds, get_capacities, get_lowest_cost, get_rooms
 from .budget import Budget, BudgetExhausted
 from .doors import share_stops, turn
 from .feasibility import Spot, find_packings
-from .problem import Box, Container, Load, Placed, Plan, Problem, Size, accepts
+from .problem import (
+    Box,
+    Container,
+    Load,
+    Placed,
+    Plan,
+    Problem,
+    Size,
+    accepts,
+    get_distance,
+)
 from .rules import follows_rules as follows_rules
 from .rules import get_shared_base
 
@@ -44,6 +54,7 @@ MOST_ATTEMPTS = 20
 
 Counts = tuple[int, ...]  # how many of each kind of box, or of container
 Content = tuple[int, ...]  # the boxes in one container, in the order of the search
+Shape = tuple[tuple[Size, ...], int]  # the sizes of a box and its gap
 
 
 def search(
@@ -98,11 +109,11 @@ class _Search:
         # inside, by the number of the first one. The door and the limits count for the
         # rules.
         insides = [
-            (c.size, c.fixed, c.levels, c.taken, c.door, c.room, c.limits)
+            (c.size, c.fixed, c.levels, c.taken, c.gaps, c.door, c.room, c.limits)
             for c in problem.containers
         ]
         self.places = [insides.index(inside) for inside in insides]
-        self.packable: dict[tuple[int, tuple[tuple[Size, ...], ...]], bool] = {}
+        self.packable: dict[tuple[int, tuple[Shape, ...]], bool] = {}
         self.packings: dict[tuple[int, Content], Load | None] = {}
         for load in plan:
             self._remember(load)
@@ -332,31 +343,30 @@ class _Search:
         return None if load is None else load._replace(container=kind)
 
     def _find_packings(
-        self, place: int, boxes: Sequence[tuple[Size, ...]]
+        self, place: int, boxes: Sequence[Shape]
     ) -> Iterator[list[Spot]]:
         container = self.problem.containers[place]
-        return find_packings(boxes, container.size, self.budget, container.taken)
+        sizes = [sizes for sizes, _ in boxes]
+        gaps = [gap for _, gap in boxes]
+        return find_packings(
+            sizes, container.size, self.budget, container.taken, gaps, container.gaps
+        )
 
     def _keep_packing(self, place: int, content: Content, load: Load | None) -> None:
         self._keep(9 * len(content) + 10)  # a placed box has 8 numbers
         self.packings[place, content] = load
 
-    def _get_key(
-        self, kind: int, content: Content
-    ) -> tuple[int, tuple[tuple[Size, ...], ...]]:
+    def _get_key(self, kind: int, content: Content) -> tuple[int, tuple[Shape, ...]]:
         boxes = self.problem.boxes
-        return (
-            self.places[kind],
-            tuple(sorted(boxes[n].sizes for n in content)),
-        )
+        return self.places[kind], tuple(sorted(boxes[n].shape for n in content))
 
     def _follow_rules(
         self, place: int, content: Content, spots: Sequence[Spot]
     ) -> Load | None:
         """Return a packing as a load of a container, or None if it breaks the rules."""
-        # The spots are in the order of the sizes, as in the key.
-        by_sizes = sorted(content, key=lambda n: self.problem.boxes[n].sizes)
-        placed = [Placed(n, *spot) for n, spot in zip(by_sizes, spots, strict=True)]
+        # The spots are in the order of the shapes, as in the key.
+        by_shape = sorted(content, key=lambda n: self.problem.boxes[n].shape)
+        placed = [Placed(n, *spot) for n, spot in zip(by_shape, spots, strict=True)]
         container = self.problem.containers[place]
         has_limits = any(level.max_weight is not None for level in container.levels)
         has_rules = self.problem.has_physics or has_limits
@@ -371,7 +381,9 @@ class _Search:
             # The physical rules need this. The order to load is tried without it, and
             # then with it: to fall can open some ways, and close others.
             self.budget.spend((len(container.taken) + len(placed)) ** 2)
-            loaded = self._make_loadable(container, _drop(option, container.taken))
+            loaded = self._make_loadable(
+                container, _drop(self.problem, option, container)
+            )
             if loaded and follows_rules(self.problem, loaded, container):
                 if load := self._settle(place, loaded):
                     return load
@@ -389,7 +401,7 @@ class _Search:
     def _make_loadable(
         self, container: Container, placed: list[Placed]
     ) -> list[Placed] | None:
-        """Exchange boxes of the same sizes, so that there is an order to load them.
+        """Exchange boxes of the same shape, so that there is an order to load them.
 
         Return None if no way was found. Without a door they stay as they are.
         """
@@ -397,7 +409,7 @@ class _Search:
             return placed
         boxes = self.problem.boxes
         turned = [turn(container.door, p.region) for p in placed]
-        shapes = [boxes[p.box].sizes for p in placed]
+        shapes = [boxes[p.box].shape for p in placed]
         kinds = [shapes.index(shape) for shape in shapes]
         stops = share_stops(
             turned, kinds, [boxes[p.box].stop for p in placed], self.budget
@@ -528,15 +540,25 @@ def _mirror(placed: list[Placed], container: Container) -> Iterator[list[Placed]
             yield [p._replace(x=width - p.x - p.width) for p in option]
 
 
-def _drop(placed: Sequence[Placed], taken: Sequence[Space]) -> list[Placed]:
-    """Let the boxes fall until each one is on the floor or on something."""
+def _drop(
+    problem: Problem, placed: Sequence[Placed], container: Container
+) -> list[Placed]:
+    """Let the boxes fall until each one is on the floor or on something.
+
+    A box also stops before it gets too close to another one for their gaps.
+    """
+    boxes = problem.boxes
+    obstacles = list(zip(container.taken, container.gaps, strict=True))
     fallen: list[Placed] = []
     for box in sorted(placed, key=lambda p: p.y):
-        regions = (*taken, *(p.region for p in fallen))
+        gap = boxes[box.box].gap
         below = (
             region[4]
-            for region in regions
-            if region[4] <= box.y and get_shared_base(region, box.region)
+            for region, other in obstacles
+            if region[4] <= box.y
+            and get_shared_base(widen(region, get_distance(gap, other)), box.region)
         )
-        fallen.append(box._replace(y=max(below, default=0)))
+        y = max(below, default=0)
+        fallen.append(box._replace(y=y))
+        obstacles.append((fallen[-1].region, gap))
     return fallen

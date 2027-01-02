@@ -379,8 +379,8 @@ def make_case(seed):
 def check_case(case, label=None):
     """Check one case, and return if it is the best one and if it is proved.
 
-    Brute force only looks at whole positions, so it can lose when there is a balance,
-    or when an item needs half of its base on others.
+    Brute force only looks at whole positions, so it can lose when there is a balance
+    or axles, or when an item needs half of its base on others.
     """
     items, bins, goal, support, groups = case
     result = pack(items, bins, goal=goal, min_support=float(support), **groups)
@@ -397,7 +397,7 @@ def check_case(case, label=None):
     best = max(costs), costs[max(costs)]
     placed = [p.item for packed in result.bins for p in packed.placements]
     got = measure(placed), result.cost
-    if all(bin.balance is None for bin in bins):
+    if all(bin.balance is None and not bin.axles for bin in bins):
         assert got[0] <= best[0], label
         assert costs[got[0]] <= result.cost, label
     assert result.volume_bound >= max(map(sum, costs)), label

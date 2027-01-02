@@ -5,10 +5,10 @@ from copy import copy
 from fractions import Fraction
 from typing import NamedTuple
 
-from .._spaces import Space, cut
+from .._spaces import Space, cut, widen
 from ..models import Door
 from .doors import Doorway, Passage, get_shadow
-from .problem import Box, Load, Placed, Problem, Size, accepts
+from .problem import Box, Load, Placed, Problem, Size, accepts, get_distance
 from .rules import Stack, is_too_high, make_stack
 
 # The base of a placed box: its lowest corner (x, z), then the opposite one.
@@ -17,7 +17,10 @@ Top = tuple[int, int, int, int, int]  # the number of the placed box, then its b
 
 
 class Block(NamedTuple):
-    """Equal boxes in the same rotation, side by side. The size is of one box."""
+    """Equal boxes in the same rotation, side by side. The size is of one box.
+
+    The gap is the room between two columns and between two rows.
+    """
 
     box: int
     x: int
@@ -29,6 +32,7 @@ class Block(NamedTuple):
     columns: int = 1  # along the width
     layers: int = 1  # along the height
     rows: int = 1  # along the depth
+    gap: int = 0
 
     @property
     def boxes(self) -> int:
@@ -37,14 +41,14 @@ class Block(NamedTuple):
 
     @property
     def region(self) -> Space:
-        _, x, y, z, width, height, depth, columns, layers, rows = self
+        _, x, y, z, width, height, depth, columns, layers, rows, gap = self
         return (
             x,
             y,
             z,
-            x + columns * width,
+            x + columns * (width + gap) - gap,
             y + layers * height,
-            z + rows * depth,
+            z + rows * (depth + gap) - gap,
         )
 
 
@@ -55,12 +59,20 @@ class Loading:
     together they cover all the empty room. Those with a side shorter than smallest
     are left out. To go back to an earlier state, place its first blocks again in a
     new Loading.
+
+    With gaps, the places for a box depend on its gap: it has to be farther from the
+    others. So there is a list of spaces for each gap, where the gaps are already out.
+    The one of the smallest gap is spaces, and the others are only brought up to date
+    when they are needed.
     """
 
     __slots__ = (
         "_boxes",
+        "_cuts",
         "_doorway",
+        "_gap",
         "_open_blocks",
+        "_other_spaces",
         "_passages",
         "_physics",
         "_problem",
@@ -90,7 +102,16 @@ class Loading:
         kind = problem.containers[container]
         self.container = container
         self.size = kind.size
-        self.spaces: list[Space] = list(kind.spaces)
+        self._gap = min(kind.spaces, default=0)  # the one of spaces
+        self.spaces: list[Space] = list(kind.spaces.get(self._gap, ()))
+        # For each other gap, the spaces and how many of the cuts are made in them.
+        self._other_spaces: dict[int, tuple[list[Space], int]] = {
+            gap: (list(spaces), 0)
+            for gap, spaces in kind.spaces.items()
+            if gap != self._gap
+        }
+        # All that has taken room, with the gap that it asks for. None: no gap.
+        self._cuts: list[tuple[Space, int | None]] = []
         self.used_volume = 0
         self.weight_left = kind.max_weight  # None without a limit
         self._levels = kind.levels
@@ -118,6 +139,8 @@ class Loading:
         new = copy(self)
         new.spaces = self.spaces.copy()
         new.blocks = self.blocks.copy()
+        new._other_spaces = self._other_spaces.copy()  # its lists never change
+        new._cuts = self._cuts.copy()
         new._refused = self._refused.copy()
         new._weights_left = self._weights_left.copy()
         new._sites = {}
@@ -132,6 +155,36 @@ class Loading:
     @property
     def door(self) -> Door | None:
         return None if self._doorway is None else self._doorway.door
+
+    @property
+    def gaps(self) -> int:
+        """How many different gaps there are."""
+        return 1 + len(self._other_spaces)
+
+    def get_spaces(self, gap: int) -> list[Space]:
+        """Return the largest places for a box with a gap."""
+        if gap == self._gap:
+            return self.spaces
+        spaces, done = self._other_spaces[gap]
+        if done < len(self._cuts):
+            for region, other in self._cuts[done:]:
+                distance = get_distance(gap, other)
+                spaces = cut(spaces, widen(region, distance), self.smallest)
+            self._other_spaces[gap] = spaces, len(self._cuts)
+        return spaces
+
+    def _cut(self, region: Space, gap: int | None) -> None:
+        """Take out the room of something that asks for a gap."""
+        if self._other_spaces:
+            self._cuts.append((region, gap))
+        if distance := get_distance(self._gap, gap):
+            region = widen(region, distance)
+        self.spaces = cut(self.spaces, region, self.smallest)
+
+    def get_reach(self, block: Block) -> Space:
+        """Return the room that a block takes out of the spaces."""
+        distance = get_distance(self._gap, self._boxes[block.box].gap)
+        return widen(block.region, distance) if distance else block.region
 
     def _find_level(self, y: int) -> int:
         n = len(self._levels) - 1
@@ -204,12 +257,12 @@ class Loading:
         ]
         for block in closed:
             shadow = get_shadow(self._doorway.door, block.region, self.size)
-            self.spaces = cut(self.spaces, shadow, self.smallest)
+            self._cut(shadow, None)
         return len(closed)
 
     def place(self, block: Block) -> None:
         """Add a block that is inside a space and that is allowed there."""
-        box, x, y, z, width, height, depth, columns, layers, rows = block
+        box, _, y, _, _, _, _, columns, layers, rows, _ = block
         count = columns * layers * rows
         weight = count * self._boxes[box].weight
         self.used_volume += count * self._boxes[box].volume
@@ -231,18 +284,7 @@ class Loading:
             self._passages.clear()
             self._open_blocks.append(block)
         self.blocks.append(block)
-        self.spaces = cut(
-            self.spaces,
-            (
-                x,
-                y,
-                z,
-                x + columns * width,
-                y + layers * height,
-                z + rows * depth,
-            ),
-            self.smallest,
-        )
+        self._cut(block.region, self._boxes[box].gap)
 
     def to_load(self) -> Load:
         return Load(
@@ -250,9 +292,9 @@ class Loading:
             tuple(
                 Placed(
                     block.box,
-                    block.x + column * block.width,
+                    block.x + column * (block.width + block.gap),
                     block.y + layer * block.height,
-                    block.z + row * block.depth,
+                    block.z + row * (block.depth + block.gap),
                     block.width,
                     block.height,
                     block.depth,
@@ -276,7 +318,8 @@ def find_blocks(problem: Problem, load: Load) -> list[Block]:
             Block(*placed) for placed in sorted(load.placed, key=lambda p: (p.y, p))
         ]
 
-    blocks = [Block(*placed) for placed in load.placed]
+    boxes = problem.boxes
+    blocks = [Block(*placed, 1, 1, 1, boxes[placed.box].gap) for placed in load.placed]
     for axis in (3, 1, 2):
         joined: list[Block] = []
         for block in blocks:
@@ -296,7 +339,8 @@ def _join(first: Block, second: Block, axis: int) -> Block | None:
         if other != axis:
             if first[other] != second[other] or first[other + 6] != second[other + 6]:
                 return None
-    if first[axis] + first[axis + 6] * first[axis + 3] != second[axis]:
+    side = first[axis + 3] + (0 if axis == 2 else first.gap)
+    if first[axis] + first[axis + 6] * side != second[axis]:
         return None
     counts = list(first[7:])
     counts[axis - 1] += second[axis + 6]
@@ -475,7 +519,7 @@ class Physics:
         return True
 
     def place(self, block: Block) -> None:
-        number, x, y, z, width, height, depth, columns, layers, rows = block
+        number, x, y, z, width, height, depth, columns, layers, rows, _ = block
         assert columns == layers == rows == 1
         if self.has_limits:
             under = self._find_under(x, y, z, x + width, z + depth)

@@ -23,7 +23,7 @@ from ..models import Door
 from .balance import choose_out
 from .budget import Budget, BudgetExhausted
 from .loading import Block, Loading, Physics, find_blocks
-from .problem import Box, Load, Plan, Problem, Size
+from .problem import Box, Load, Plan, Problem, Size, holds
 
 
 class Order(Enum):
@@ -136,21 +136,47 @@ def build_plans(problem: Problem, budget: Budget) -> Plan:
     best_score = problem.score(best)
 
     unlimited = Budget(inf)
-    builder = Builder(problem, unlimited, Random(0))
+    builders = [Builder(problem, unlimited, Random(0))]
+    if (wide := _widen_gaps(problem)) is not None:
+        builders.append(Builder(wide, budget, Random(0)))
     try:
         for rule in get_rules(problem):
-            loadings = builder.build(count[:], rule, available, problem.max_containers)
-            plan = tuple(loading.to_load() for loading in loadings)
-            score = problem.score(plan)
-            if score < best_score:
-                best, best_score = plan, score
-            if builder.budget is unlimited:
-                builder.budget = budget
-                budget.spend(builder.spent)
+            for builder in builders:
+                loadings = builder.build(
+                    count[:], rule, available, problem.max_containers
+                )
+                plan = tuple(loading.to_load() for loading in loadings)
+                score = problem.score(plan)
+                if score < best_score:
+                    best, best_score = plan, score
+                if builder.budget is unlimited:
+                    builder.budget = budget
+                    budget.spend(builder.spent)
     except BudgetExhausted:
         pass
 
     return best
+
+
+def _widen_gaps(problem: Problem) -> Problem | None:
+    """Return the problem where all the boxes have the largest gap that they can.
+
+    A plan for it is also right with the real gaps. It is for the boxes that go under
+    another one with a larger gap: in the corner, they would not hold all of it. So it
+    is None when nothing has to be held, or when the gaps are all equal.
+    """
+    gaps = sorted({box.gap for box in problem.boxes}, reverse=True)
+    if len(gaps) < 2 or not problem.min_support:
+        return None
+
+    def widen(box: Box) -> Box:
+        for gap in gaps:
+            wide = replace(box, gap=gap)
+            if any(holds(container, wide) for container in problem.containers):
+                return wide
+        return box
+
+    return replace(problem, boxes=tuple(map(widen, problem.boxes)))
 
 
 # The shares to choose from. With stops, one priority after another is a bad order: what
@@ -296,10 +322,10 @@ class _Distances(dict[Space, tuple[int | Space, ...]]):
         return distance
 
 
-def _is_changed(space: Space, box: Block, has_physics: bool) -> bool:
+def _is_changed(space: Space, block: Space, has_physics: bool) -> bool:
     """Tell if a new block takes room from a space or can hold what goes in it."""
     x1, y1, z1, x2, y2, z2 = space
-    a1, b1, c1, a2, b2, c2 = box.region
+    a1, b1, c1, a2, b2, c2 = block
     if a1 >= x2 or a2 <= x1 or c1 >= z2 or c2 <= z1 or b1 >= y2:
         return False
     return y1 < b2 or (has_physics and y1 == b2)
@@ -319,6 +345,7 @@ class Builder:
         self._has_physics = problem.has_physics
         self._has_doors = problem.has_doors
         self._has_rules = self._has_physics or self._has_doors
+        self._has_gaps = any(box.gap for box in problem.boxes)
         self._stops = [box.stop for box in problem.boxes]
         self._has_groups = problem.has_groups
         # The boxes that go in different containers, even if they are equal.
@@ -350,6 +377,14 @@ class Builder:
             [tuple(sorted({size[axis] for size in box.sizes})) for box in problem.boxes]
             for axis in range(3)
         ]
+        # The same with the gap that goes after each box in a row.
+        self._steps = [
+            [
+                tuple(side + (0 if axis == 1 else box.gap) for side in sides)
+                for sides, box in zip(row, problem.boxes, strict=True)
+            ]
+            for axis, row in enumerate(self._sides)
+        ]
         # What is fixed in each container is looked at only once.
         self._physics = [
             Physics(problem, n) if self._has_physics else None
@@ -372,7 +407,7 @@ class Builder:
         self.budget.spend(units)
 
     def place(self, loading: Loading, block: Block) -> None:
-        self.spend(3 + 0.4 * len(loading.spaces))
+        self.spend(3 + 0.4 * loading.gaps * len(loading.spaces))
         loading.place(block)
 
     def find_smallest(self, left: Sequence[int]) -> Size:
@@ -659,10 +694,10 @@ class Builder:
     def _fill_part(self, loading: Loading, left: list[int], rule: Rule) -> None:
         reach = [
             _Reach(
-                [(row, n) for row, n in zip(sides, left, strict=True) if n],
+                [(row, n) for row, n in zip(steps, left, strict=True) if n],
                 loading.size[axis],
             )
-            for axis, sides in enumerate(self._sides)
+            for axis, steps in enumerate(self._steps)
         ]
         self.spend(60)
         if rule.first is None:
@@ -707,17 +742,24 @@ class Builder:
         while loading.spaces and options:
             space = min(loading.spaces, key=order)
             self.spend(3 + 0.05 * len(loading.spaces) + 0.08 * len(options))
-            block = self._find_block(loading, space, options, left, rule, reach)
-            if block is None:
+            if self._has_gaps:
+                found = self._find_block_by_gap(
+                    loading, space, options, left, rule, reach
+                )
+            else:
+                found = self._find_block(loading, space, options, left, rule, reach)
+            if found is None:
                 loading.spaces.remove(space)
                 if keeps_refused:
                     refused.append(space)
                 continue
 
+            _, block = found
             if refused:
+                room = loading.get_reach(block)
                 same = []
                 for space in refused:
-                    if _is_changed(space, block, self._has_physics):
+                    if _is_changed(space, room, self._has_physics):
                         loading.spaces.append(space)
                     else:
                         same.append(space)
@@ -735,6 +777,44 @@ class Builder:
         if rule.by_stop or rule.by_priority:
             loading.spaces += refused
 
+    def _find_block_by_gap(
+        self,
+        loading: Loading,
+        space: Space,
+        options: list[_Option],
+        left: list[int],
+        rule: Rule,
+        reach: list[_Reach],
+    ) -> tuple[tuple[int, ...], Block] | None:
+        """Return the block that suits a space best, when the boxes have gaps.
+
+        The space is for the smallest gap. The places for the others are in parts of it.
+        """
+        boxes = self.problem.boxes
+        by_gap: dict[int, list[_Option]] = {}
+        for option in options:
+            by_gap.setdefault(boxes[option[1]].gap, []).append(option)
+        x1, y1, z1, x2, y2, z2 = space
+        best = None
+        for gap, some in by_gap.items():
+            spaces = loading.get_spaces(gap)
+            self.spend(1 + 0.05 * len(spaces) + 0.08 * len(some))
+            places = sorted(
+                place
+                for place in spaces
+                if place[0] >= x1
+                and place[1] >= y1
+                and place[2] >= z1
+                and place[3] <= x2
+                and place[4] <= y2
+                and place[5] <= z2
+            )
+            for place in places:
+                found = self._find_block(loading, place, some, left, rule, reach, gap)
+                if found is not None and (best is None or found[0] < best[0]):
+                    best = found
+        return best
+
     def _find_block(
         self,
         loading: Loading,
@@ -743,8 +823,12 @@ class Builder:
         left: list[int],
         rule: Rule,
         reach: list[_Reach],
-    ) -> Block | None:
-        """Return the block that suits a space best."""
+        between: int = 0,
+    ) -> tuple[tuple[int, ...], Block] | None:
+        """Return the block that suits a space best, and how good it is: less is better.
+
+        All the boxes have the same gap, and it goes between those of the block.
+        """
         x1, y1, z1, x2, y2, z2 = space
         space_width, space_height, space_depth = x2 - x1, y2 - y1, z2 - z1
         room = space_width * space_height * space_depth
@@ -783,9 +867,9 @@ class Builder:
             if count == 1 or single:
                 columns = layers = rows = count = 1
             else:
-                columns = space_width // width
+                columns = (space_width + between) // (width + between)
                 layers = space_height // height
-                rows = space_depth // depth
+                rows = (space_depth + between) // (depth + between)
                 if columns * layers * rows > count:
                     most_per_axis = [columns, layers, rows]
                     for axis in rule.axes:
@@ -794,9 +878,9 @@ class Builder:
                     columns, layers, rows = most_per_axis
                 count = columns * layers * rows
 
-            gap_x = space_width - columns * width
+            gap_x = space_width - columns * (width + between) + between
             gap_y = space_height - layers * height
-            gap_z = space_depth - rows * depth
+            gap_z = space_depth - rows * (depth + between) + between
             value = volume * count
             if by_room:
                 value += (
@@ -820,7 +904,8 @@ class Builder:
                     z += gap_z
             elif is_mirrored:
                 x += gap_x
-            block = Block(box, x, y1, z, width, height, depth, columns, layers, rows)
+            shape = width, height, depth, columns, layers, rows, between
+            block = Block(box, x, y1, z, *shape)
             if has_rules:
                 allowed = self._find_allowed(loading, space, block)
                 if allowed is None and count > 1:
@@ -837,7 +922,9 @@ class Builder:
                 block = allowed
             best, best_value, best_gaps = block, value, gaps
 
-        return best
+        if best is None:
+            return None
+        return ((-best_value,) if by_room else best_gaps), best
 
     def _find_allowed(
         self, loading: Loading, space: Space, block: Block
@@ -903,7 +990,8 @@ class Builder:
     def _find_space(self, loading: Loading, number: int, rule: Rule) -> Block | None:
         """Return the best place for one box."""
         box = self.problem.boxes[number]
-        self.spend(2 + 0.06 * len(loading.spaces) * len(box.sizes))
+        spaces = loading.get_spaces(box.gap)
+        self.spend(2 + 0.06 * len(spaces) * len(box.sizes))
         if loading.weight_left is not None and box.weight > loading.weight_left:
             return None
 
@@ -912,7 +1000,7 @@ class Builder:
         first, second, third = _get_axes(rule.order, door)
         best: Block | None = None
         best_value: tuple[int, ...] = ()
-        for space in loading.spaces:
+        for space in spaces:
             x1, y1, z1, x2, y2, z2 = space
             space_width, space_height, space_depth = x2 - x1, y2 - y1, z2 - z1
             corner = space if door is None else _get_corner(space, door)

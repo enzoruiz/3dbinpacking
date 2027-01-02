@@ -43,10 +43,13 @@ def find_reasons(result: "PackingResult") -> dict[Item, Reason]:
     if not result.unplaced:
         return {}
 
-    rooms = {bin: _get_rooms(bin) for bin in dict.fromkeys(result.given_bins)}
+    bins = tuple(dict.fromkeys(result.given_bins))
+    rooms: dict[Decimal, dict[Bin, list[_Room]]] = {}  # for each gap
     reasons = {}
     for item in dict.fromkeys(result.unplaced):
-        reason = _find_certain_reason(item, rooms)
+        if item.gap not in rooms:
+            rooms[item.gap] = {bin: _get_rooms(bin, item.gap) for bin in bins}
+        reason = _find_certain_reason(item, rooms[item.gap])
         if reason is None:
             if item.group in result.together:
                 reason = Reason.GROUP
@@ -98,7 +101,7 @@ def _is_out_for_balance(result: "PackingResult", item: Item) -> bool:
     for packed in bins:
         if packed.bin.balance is None and not packed.bin.axles:
             continue
-        for space in packed.empty_spaces():
+        for space in packed._find_empty_spaces(gap=item.gap):
             for size, rotation in rotations.items():
                 if any(a > b for a, b in zip(size, space.size, strict=True)):
                     continue
@@ -136,16 +139,15 @@ def _add(packed: "PackedBin", placement: Placement) -> "PackedBin":
     return PackedBin(packed.bin, (*later, placement, *rest))
 
 
-def _get_rooms(bin: Bin) -> list[_Room]:
-    """Return the empty spaces of a bin before anything new goes in.
+def _get_rooms(bin: Bin, gap: Decimal) -> list[_Room]:
+    """Return the places in a bin for an item with a gap, before anything new goes in.
 
     With a door, only the ones that have a way to it.
     """
     from .result import PackedBin
 
     rooms = []
-    closed = (*bin.blocked, *_find_closed(bin))
-    for space in PackedBin(bin, ())._find_empty_spaces(closed):
+    for space in PackedBin(bin, ())._find_empty_spaces(_find_closed(bin), gap):
         limits = []
         if bin.max_weight is not None:
             fixed = (Fraction(p.item.weight) for p in bin.fixed)
